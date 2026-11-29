@@ -50,6 +50,7 @@
 #include <string.h>
 
 #include "app/alert_console.h"
+#include "app/alert_decode.h"
 #include "app/alert_int.h"
 #include "app/alert_log.h"
 #include "app/alert_stn.h"
@@ -285,7 +286,8 @@ static const char kHelp[] =
 	"HELP,SET name value|+|-\r\n"
 	"HELP,LOG STAT|DUMP [n]|CLEAR YES|FORMAT FORCE\r\n"
 	"HELP,STN INFO|GET id|BEGIN len crc32|W off hex|END|CLEAR YES|FORMAT FORCE\r\n"
-	"HELP,SCREEN\r\nHELP,SPI READ addr len\r\nHELP,REBOOT\r\n";
+	"HELP,SCREEN\r\nHELP,SPI READ addr len\r\n"
+	"HELP,TX id value [ABF|EIF] [N=copies] [LEAD=ms]\r\nHELP,REBOOT\r\n";
 
 static void CmdInfo(void)
 {
@@ -517,6 +519,51 @@ static void CmdSpi(char *p)
 	Ok();
 }
 
+// TX <id> <value> [ABF|EIF] [N=<1-4>] [LEAD=<100-1000>]: one test burst on
+// the frequency the app listens on (alert.c, ALERT_Transmit). The final line
+// says what went out: OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>.
+static void CmdTx(char *p)
+{
+	const char  *a = Tok(&p), *b = Tok(&p), *t;
+	uint32_t     id, v, x;
+	AlertTxReq_t q;
+	const char  *why;
+
+	q.fmt     = ALERT_FMT_ABF;
+	q.copies  = 1;
+	q.lead_ms = 300;
+	if (!Num(a, &id, 10) || !Num(b, &v, 10)) {
+		Err("ARGS");
+		return;
+	}
+	while (*(t = Tok(&p))) {
+		if (Is(t, "ABF"))
+			q.fmt = ALERT_FMT_ABF;
+		else if (Is(t, "EIF"))
+			q.fmt = ALERT_FMT_EIF;
+		else if (strncmp(t, "N=", 2) == 0 && Num(t + 2, &x, 10) && x < 256u)
+			q.copies = (uint8_t)x;
+		else if (strncmp(t, "LEAD=", 5) == 0 && Num(t + 5, &x, 10) && x < 65536u)
+			q.lead_ms = (uint16_t)x;
+		else {
+			Err("ARGS");
+			return;
+		}
+	}
+	if (id > 8191u || v > 2047u) {
+		Err("RANGE");
+		return;
+	}
+	q.id    = (uint16_t)id;
+	q.value = (uint16_t)v;
+	if ((why = ALERT_Transmit(&q)) != NULL) {
+		Err(why);
+		return;
+	}
+	Say("OK,TX,%u,%u,%s,%u,%u,%u,%lu.%04lu\r\n", q.id, q.value, q.fmt == ALERT_FMT_EIF ? "EIF" : "ABF",
+	    q.copies, q.lead_ms, q.ms, (unsigned long)(q.freq / 100000u), (unsigned long)((q.freq % 100000u) / 10u));
+}
+
 static void Execute(void)
 {
 	char *p = sLine, *cmd;
@@ -561,6 +608,8 @@ static void Execute(void)
 		CmdScreen();
 	} else if (Is(cmd, "SPI")) {
 		CmdSpi(p);
+	} else if (Is(cmd, "TX")) {
+		CmdTx(p);
 	} else if (Is(cmd, "REBOOT")) {
 		Ok();
 		DFU_SafeReset();

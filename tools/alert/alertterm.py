@@ -777,6 +777,43 @@ def cmd_set(args):
     return 0
 
 
+def parse_tx(detail):
+    """The detail of TX's final line, 'TX,4321,1234,ABF,1,300,463,151.5000',
+    as a dict; None for anything else (docs/ALERT_SERIAL.md 7.6)."""
+    f = detail.split(',')
+    if len(f) < 8 or f[0] != 'TX':
+        return None
+    keys = ('id', 'value', 'fmt', 'copies', 'lead_ms', 'ms', 'freq_mhz')
+    return dict(zip(keys, f[1:8]))
+
+
+TX_TIMEOUT = 5.0     # the longest burst (LEAD=1000, N=4) is 1.6 s, then the console's quiet wait
+
+
+def cmd_tx(args):
+    """TX: test bursts on the frequency the radio listens on, from inside the
+    ALERT app. The radio refuses one sooner than 2 s after the last."""
+    parts = ['TX', str(args.id), str(args.value), args.format]
+    if args.copies != 1:
+        parts.append('N=%d' % args.copies)
+    if args.lead != 300:
+        parts.append('LEAD=%d' % args.lead)
+    link = connect(args)
+    try:
+        for i in range(args.repeat):
+            if i:
+                time.sleep(args.every)
+            rep = link.command(' '.join(parts), timeout=TX_TIMEOUT)
+            t = parse_tx(rep.detail) or {}
+            print('%s  sent %s=%s %s x%s, %s ms on air at %s MHz'
+                  % (datetime.now().strftime('%H:%M:%S'), t.get('id', args.id), t.get('value', args.value),
+                     t.get('fmt', args.format), t.get('copies', args.copies), t.get('ms', '?'),
+                     t.get('freq_mhz', '?')))
+    finally:
+        link.close()
+    return 0
+
+
 def cmd_time_sync(args):
     link = connect(args, sync=False)
     try:
@@ -1043,6 +1080,16 @@ def main(argv=None):
     p.add_argument('--invert', action='store_true', help='lit pixels white')
     p.set_defaults(fn=cmd_screenshot)
 
+    p = sub.add_parser('tx', help='TX: send a test burst on the listening frequency (ALERT app only)')
+    p.add_argument('id', type=int, help='ALERT address, 0-8191')
+    p.add_argument('value', type=int, help='value, 0-2047')
+    p.add_argument('--format', choices=('ABF', 'EIF'), default='ABF')
+    p.add_argument('--copies', type=int, default=1, help='frames in the burst, 1-4 (default 1)')
+    p.add_argument('--lead', type=int, default=300, help='preamble in ms, 100-1000 (default 300)')
+    p.add_argument('--repeat', type=int, default=1, help='bursts to send (default 1)')
+    p.add_argument('--every', type=float, default=5.0, help='seconds between them (default 5; at least 2)')
+    p.set_defaults(fn=cmd_tx)
+
     p = sub.add_parser('console', help='interactive: type commands, see every line')
     p.add_argument('--quiet', action='store_true', help='hide the record/debug stream')
     p.set_defaults(fn=cmd_console)
@@ -1052,6 +1099,13 @@ def main(argv=None):
         ap.error('--chunk must be 1-%d' % STN_MAX_CHUNK)
     if getattr(args, 'scale', 1) < 1:
         ap.error('--scale must be at least 1')
+    if args.cmd == 'tx':
+        if not 0 <= args.id <= 8191 or not 0 <= args.value <= 2047:
+            ap.error('id must be 0-8191 and value 0-2047')
+        if not 1 <= args.copies <= 4 or not 100 <= args.lead <= 1000:
+            ap.error('--copies must be 1-4 and --lead 100-1000')
+        if args.repeat < 1 or args.every < 2:
+            ap.error('--repeat must be at least 1 and --every at least 2')
     try:
         return args.fn(args)
     except (LinkError, ConsoleError, ConsoleTimeout) as e:

@@ -90,6 +90,62 @@ uint8_t ALERT_DecodePayload32(uint32_t payload, AlertReading_t *out)
 	return ALERT_FMT_NONE;
 }
 
+// ---------------------------------------------------------------------------
+// encoding: the inverse of ALERT_DecodePayload32, for the TX console command
+
+bool ALERT_EncodeWords(uint8_t format, uint16_t id, uint16_t value, uint8_t w[4])
+{
+	if (id > 8191u || value > 2047u)
+		return false;
+	if (format == ALERT_FMT_ABF) {
+		// A0..A5 [1][0]   A6..A11 [1][0]   A12 D0..D4 [1][1]   D5..D10 [1][1]
+		w[0] = (uint8_t)((id & 0x3Fu) | 0x40u);
+		w[1] = (uint8_t)(((id >> 6) & 0x3Fu) | 0x40u);
+		w[2] = (uint8_t)(((id >> 12) & 1u) | ((value & 0x1Fu) << 1) | 0xC0u);
+		w[3] = (uint8_t)(((value >> 5) & 0x3Fu) | 0xC0u);
+		return true;
+	}
+	if (format == ALERT_FMT_EIF) {
+		// A0..A5 [1][1]   A6..A12 D0   D1..D8   D9 D10 R5..R0 (FCS MSB first)
+		const uint8_t r = ALERT_Crc6(((uint32_t)id << 11) | value, 24);
+		w[0] = (uint8_t)((id & 0x3Fu) | 0xC0u);
+		w[1] = (uint8_t)(((id >> 6) & 0x7Fu) | ((value & 1u) << 7));
+		w[2] = (uint8_t)((value >> 1) & 0xFFu);
+		w[3] = (uint8_t)((value >> 9) & 0x03u);
+		for (uint8_t j = 0; j < 6u; j++)
+			w[3] |= (uint8_t)(((r >> (5u - j)) & 1u) << (2u + j));
+		return true;
+	}
+	return false;
+}
+
+uint32_t ALERT_TxLength(const AlertTxPlan_t *p)
+{
+	const uint32_t n = p->copies ? p->copies : 1u;
+	return (uint32_t)p->lead + n * 40u + (n - 1u) * p->gap + p->trail;
+}
+
+uint8_t ALERT_TxBit(const AlertTxPlan_t *p, uint32_t n)
+{
+	const uint32_t copies = p->copies ? p->copies : 1u;
+	const uint32_t span   = 40u + p->gap;
+
+	if (n < p->lead)
+		return 1u;                       // the preamble: mark
+	n -= p->lead;
+	if (n / span >= copies)
+		return 1u;                       // the trail, and past the end
+	n %= span;
+	if (n >= 40u)
+		return 1u;                       // between frames
+	const uint32_t b = n % 10u;
+	if (b == 0u)
+		return 0u;                       // start
+	if (b == 9u)
+		return 1u;                       // stop
+	return (p->words[n / 10u] >> (b - 1u)) & 1u;   // data, LSB first
+}
+
 bool ALERT_DecodeA2C(const uint8_t b[4], AlertReading_t *out)
 {
 	if (b[3] != 0)

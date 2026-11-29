@@ -119,4 +119,39 @@ int ALERT_ScanBitsGated(const uint8_t *buf, uint32_t nbits, uint8_t polarity, ui
 int ALERT_ScanSamples(const uint8_t *buf, uint32_t nsamp, uint32_t spb_q8, uint8_t polarity,
                       bool invert, uint8_t min_idle_bits, AlertReading_t *out, int max_out);
 
+// ---------------------------------------------------------------------------
+// The other way: what a test transmission sends (docs/ALERT_SERIAL.md, TX).
+
+// The four words of an ABF or EIF frame carrying `id` and `value`: the exact
+// inverse of ALERT_DecodePayload32. False for an id over 8191, a value over
+// 2047 or any other format (A2C is ALERT2's, and has no air format here).
+bool ALERT_EncodeWords(uint8_t format, uint16_t id, uint16_t value, uint8_t w[4]);
+
+// One burst as it goes on air, a bit at a time. Each word is a start bit, its
+// eight data bits LSB first and a stop bit, back to back, as the field
+// stations send them: three bursts captured off air at 151.5 MHz (the BST
+// examples in docs/ALERT_SERIAL.md) match this bit for bit, a second frame
+// following the first with no idle between (gap 0).
+typedef struct {
+	uint8_t  words[4];   // ALERT_EncodeWords
+	uint8_t  copies;     // frames in the burst, 1 or more
+	uint8_t  gap;        // idle bits between frames
+	uint16_t lead;       // idle bits before the first frame: the preamble
+	uint16_t trail;      // idle bits after the last, before the carrier drops
+} AlertTxPlan_t;
+
+// Bits in the whole burst: lead + copies x 40 + (copies - 1) x gap + trail.
+uint32_t ALERT_TxLength(const AlertTxPlan_t *p);
+
+// Bit n of the burst, in line sense: 1 = mark, the idle and stop level, sent
+// as 1300 Hz; 0 = space, the start level, sent as 2100 Hz. A data bit goes out
+// as it is (1 = 1300 Hz). The radio's demodulator calls 2100 Hz 1 (mark, in
+// alert_adc.c's naming), so what it captures of this burst is the complement:
+// STD framing with the bits inverted, the pol=STD inv=1 every station decodes
+// as. Past the end, 1.
+uint8_t ALERT_TxBit(const AlertTxPlan_t *p, uint32_t n);
+
+#define ALERT_TX_MARK_HZ  1300u   // line 1: idle, stop, a 1 data bit
+#define ALERT_TX_SPACE_HZ 2100u   // line 0: start, a 0 data bit
+
 #endif

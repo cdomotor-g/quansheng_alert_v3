@@ -43,7 +43,7 @@ jobs:
       - name: Install pyserial
         run: pip install --quiet pyserial
 
-      - name: Decoder host test (13 assertions)
+      - name: Decoder host test (and the TX encoder)
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -I App \
               tools/alert/test_decode.c App/app/alert_decode.c -o test_decode
@@ -51,6 +51,9 @@ jobs:
 
       - name: alertmon decoder round-trip
         run: python3 tools/alert/test_alertmon.py
+
+      - name: TX burst through the demodulator model
+        run: python3 tools/alert/test_tx.py
 
       - name: Screen layout
         run: python3 tools/alert/check_layout.py

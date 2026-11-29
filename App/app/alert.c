@@ -32,6 +32,7 @@
 #include "driver/system.h"
 #include "board.h"
 #include "external/printf/printf.h"
+#include "frequencies.h"
 #include "functions.h"
 #include "helper/battery.h"
 #include "misc.h"
@@ -970,6 +971,157 @@ static void RxPoll(void)
 		draining = false;
 		BurstFinish();
 	}
+}
+
+// ---------------------------------------------------------------------------
+// test transmission: the console's TX (docs/ALERT_SERIAL.md 7.3)
+//
+// For Flood-Net's send-and-check test: the radio sends the burst a field
+// station would, on the frequency this app listens on, so repeaters and base
+// stations carry it into the database like any reading. Only the console
+// starts one, and only here in the app, where the receiver is this file's to
+// put back afterwards.
+//
+// The tones are the BK4819's TONE1 generator on the TX path, retuned at each
+// bit edge between 1300 and 2100 Hz, with the bit edges timed off SysTick so
+// 300 baud does not drift with the register writes. What goes out, bit for
+// bit, is ALERT_TxBit's, which tools/alert/test_decode.c holds against three
+// bursts captured off air.
+
+#define TX_GAP_TICKS  200u       // 10 ms ticks from the end of one TX to the next: 2 s
+#define TX_TONE_GAIN  66u        // TONE1 tuning gain: the 1750 Hz tone burst's (BK4819_TransmitTone)
+#define TX_TRAIL_BITS 9u         // mark after the last stop bit (30 ms) before the carrier drops
+// The tone generator's frequency word: scale_freq() in bk4829.c, which is static there.
+#define TONE_WORD(hz) ((uint16_t)((((uint32_t)(hz) * 1353245u) + (1u << 16)) >> 17))
+
+static uint32_t txEnd10ms;       // SCHEDULER_Ticks10ms() when the last TX ended
+static bool     txEver;
+static uint32_t txVal, txTicks;  // SysTick VAL last seen; CPU ticks since the burst began
+
+// Spin until `until` CPU ticks have passed since the burst began. SysTick
+// counts LOAD..0 every 10 ms; its interrupt keeps running underneath.
+static void TxWait(uint32_t until)
+{
+	while (txTicks < until) {
+		const uint32_t v = SysTick->VAL;
+		txTicks += (v <= txVal) ? (txVal - v) : (txVal + SysTick->LOAD + 1u - v);
+		txVal = v;
+	}
+}
+
+// Transmitter on at `f`, as RADIO_SetTxParameters does it for PTT, but on the
+// receive frequency, with no sub-tone, no compander and the microphone out of
+// the path: only the tone generator is heard.
+static void TxOn(uint32_t f)
+{
+	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, false);
+	BK4819_SetFrequency(f);
+	BK4819_SetCompander(0);
+	BK4819_PrepareTransmit();
+	SYSTEM_DelayMs(10);
+	BK4819_PickRXFilterPathBasedOnFrequency(f);
+	BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, true);
+	SYSTEM_DelayMs(5);
+	BK4819_SetupPowerAmplifier(gRxVfo->TXP_CalculatedSetting, f);
+	SYSTEM_DelayMs(10);
+	BK4819_ExitSubAu();
+	BK4819_DisableScramble();
+	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
+	BK4819_EnterTxMute();
+	BK4819_SetAF(BK4819_AF_MUTE);
+	BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_MASK_ENABLE_TONE1 |
+	                     (TX_TONE_GAIN << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
+	BK4819_WriteRegister(BK4819_REG_71, TONE_WORD(ALERT_TX_MARK_HZ));
+	BK4819_EnableTXLink();
+	SYSTEM_DelayMs(20);
+}
+
+const char *ALERT_Transmit(AlertTxReq_t *q)
+{
+	AlertTxPlan_t  plan;
+	const uint32_t f = gRxVfo->pRX->Frequency;
+
+	if (!running)
+		return "NOTINAPP";
+	if (!ALERT_EncodeWords(q->fmt, q->id, q->value, plan.words) || !q->copies || q->copies > 4u ||
+	    q->lead_ms < 100u || q->lead_ms > 1000u)
+		return "RANGE";
+	// Listen before talk: a carrier on the channel now is someone else's.
+	if (sqOpen || draining || (BK4819_ReadRegister(BK4819_REG_0C) & 2u))
+		return "BUSY";
+	if (txEver && SCHEDULER_Ticks10ms() - txEnd10ms < TX_GAP_TICKS)
+		return "WAIT";
+	// The radio's own rules for PTT (RADIO_PrepareTX).
+	if ((TX_freq_check(f) != 0
+#ifdef ENABLE_FEAT_F4HWN
+	     && gRxVfo->TX_LOCK
+#endif
+	    ) || gRxVfo->Modulation != MODULATION_FM)
+		return "LOCKED";
+	if (gBatteryDisplayLevel == 0 || gBatteryDisplayLevel > 6)
+		return "BATT";
+
+	plan.copies = q->copies;
+	plan.gap    = 0;                                       // as the stations send them
+	plan.lead   = (uint16_t)((q->lead_ms * 3u + 5u) / 10u);   // 0.3 bits a ms
+	plan.trail  = TX_TRAIL_BITS;
+	const uint32_t nbits = ALERT_TxLength(&plan);
+	const uint32_t tpb   = SystemCoreClock / 300u;         // CPU ticks a bit
+
+	// The receiver stops: no sampler, no speaker, no squelch interrupts.
+	ALERTUI_Draw();                   // the screen freezes for the burst; say so first
+	if (adcRunning) {
+		(void)ALERTADC_BurstStop(adcBits, 0);
+		adcRunning = false;
+	}
+	adcDelayed = false;
+	AUDIO_AudioPathOff();
+	gEnableSpeaker = false;
+	BK4819_WriteRegister(BK4819_REG_3F, 0);
+	gCurrentFunction = FUNCTION_TRANSMIT;   // the DFU commands refuse while it is
+	DFU_WatchdogKick();
+	TxOn(f);
+
+	// Mark from the first moment: the preamble is the idle tone.
+	uint8_t line = 1u;
+	BK4819_ExitTxMute();
+	txVal   = SysTick->VAL;
+	txTicks = 0;
+	for (uint32_t n = 0; n < nbits; n++) {
+		const uint8_t b = ALERT_TxBit(&plan, n);
+		TxWait(n * tpb);
+		if (b != line) {
+			BK4819_WriteRegister(BK4819_REG_71, TONE_WORD(b ? ALERT_TX_MARK_HZ : ALERT_TX_SPACE_HZ));
+			line = b;
+		}
+		if ((n & 31u) == 0u)
+			DFU_WatchdogKick();
+	}
+	TxWait(nbits * tpb);
+
+	// Carrier off, and back to receiving exactly as Tune() leaves it:
+	// RADIO_SetupRegisters drops the PA, its bias and the red LED, and
+	// FUNCTION_Foreground after a transmission resets the display controller.
+	BK4819_EnterTxMute();
+	BK4819_WriteRegister(BK4819_REG_70, 0);
+	RADIO_SetupRegisters(true);
+	RxArm();
+	lostMs    = nowMs;               // the floor waits NF_HOLD_MS, as after any burst
+	txEver    = true;
+	txEnd10ms = SCHEDULER_Ticks10ms();
+	redraw    = true;
+	q->ms   = (uint16_t)((nbits * 10u + 1u) / 3u);
+	q->freq = f;
+	{
+		char d[48];
+		sprintf(d, "%u %u %s x%u %u ms %lu.%04lu MHz", q->id, q->value,
+		        q->fmt == ALERT_FMT_EIF ? "EIF" : "ABF", q->copies, q->ms,
+		        (unsigned long)(f / 100000u), (unsigned long)((f % 100000u) / 10u));
+		EmitEvt("TX", d);
+		sprintf(d, "TX %u=%u", q->id, q->value);
+		ALERTUI_Note(d);
+	}
+	return NULL;
 }
 
 // ---------------------------------------------------------------------------

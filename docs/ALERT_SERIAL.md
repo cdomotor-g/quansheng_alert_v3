@@ -18,9 +18,9 @@ this page alone should work.
   with that client, so the examples are kept correct.
 
 Contents: 1 Quick start · 2 Connecting · 3 Line format · 4 Versioning ·
-5 Records · 6 Timing · 7 Console · 8 Station upload · 9 Screen capture ·
-10 Binary 0xABCD commands · 11 Writing a client · 12 alertterm.py ·
-13 Gaps filled here.
+5 Records · 6 Timing · 7 Console (7.6 Test transmissions) · 8 Station upload ·
+9 Screen capture · 10 Binary 0xABCD commands · 11 Writing a client ·
+12 alertterm.py · 13 Gaps filled here.
 
 ## 1. Quick start
 
@@ -299,6 +299,7 @@ the end of the line.
 | `LOG` | The log's state and fill (`OK 1045/5969`), at app entry; `APPEND FAIL` when a record could not be written. A console `LOG CLEAR`/`LOG FORMAT` sends none: its `OK` says it, and `LOG STAT` gives the state. |
 | `STN` | The station table in use and its site count, at app entry. A console upload or clear sends none: `STN INFO` gives the table in use. |
 | `CLOCK` | The clock was set: detail `SET` the first time, then `STEP <seconds>` (how far it moved) |
+| `TX` | A test burst went out (section 7.6): detail `<id> <value> <fmt> x<copies> <ms> ms <MHz> MHz` |
 
 ```
 EVT,,5230,BOOT,POR 12
@@ -307,6 +308,7 @@ EVT,1790843760,61020,CLOCK,SET
 EVT,1790843790,91240,SET,SNR_REQ=14
 EVT,,5240,LOG,FOREIGN 0/0
 EVT,1790844100,402000,STN,SPI MegaNet:95f6f8d 2604
+EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz
 ```
 
 ## 6. Timing
@@ -318,6 +320,7 @@ EVT,1790844100,402000,STN,SPI MegaNet:95f6f8d 2604
 | HDR | When the app starts, on `CSV HDR`, and after every 200 record lines of any type |
 | EVT | As it happens |
 | Console reply | Polled on every pass of the ALERT app's loop, and every 10 ms in normal radio operation. The console does nothing while the squelch is open and for 100 ms after it closes, so a reply can be held back by up to about 2 s; nor while the radio transmits (normal radio operation), however long that is. |
+| TX | The reply comes once the burst is over: LEAD + 133 ms a copy + 30 ms, 463 ms by default, 1.6 s at most. Nothing else runs meanwhile: no records, no screen. |
 
 Recommended client timeouts. Each is an idle timeout: restart it on every
 reply line, so a long `LOG DUMP` never times out while lines keep coming.
@@ -330,6 +333,7 @@ reply line, so a long `LOG DUMP` never times out while lines keep coming.
 | `STN BEGIN`, `STN CLEAR YES`, `STN FORMAT FORCE` | 30 s |
 | `STN W` | 5 s (a line that enters a new 4 KB sector erases it first: 40-300 ms) |
 | `STN END` | 30 s (reads back and checks the CRC) |
+| `TX` | 5 s (the burst, up to 1.6 s, plus the console's own wait for a quiet channel) |
 
 The clock (`TIME`) counts from the radio's 10 ms tick. It is kept in RAM and
 lost on every reboot, so set it on every connect.
@@ -368,7 +372,11 @@ terminal: `python -m serial.tools.miniterm COM5 115200`.
 | `ERR,NAME` | `SET`/`GET`: no setting by that name |
 | `ERR,RANGE` | A value is outside what the setting or command allows |
 | `ERR,READONLY` | That setting cannot be changed (`MDM_MODE`) |
-| `ERR,NOTINAPP` | That setting acts on the receiver: only while the ALERT app runs (see 7.4) |
+| `ERR,NOTINAPP` | That setting acts on the receiver, or the command transmits: only while the ALERT app runs (see 7.4, 7.6) |
+| `ERR,BUSY` | `TX`: the squelch is open, so someone is on the channel; nothing was sent |
+| `ERR,WAIT` | `TX`: less than 2 s since the last one ended; nothing was sent |
+| `ERR,LOCKED` | `TX`: the radio's own transmit rules refuse the frequency, or the VFO is not FM |
+| `ERR,BATT` | `TX`: the battery is too low (or reads too high) to transmit |
 | `ERR,FOREIGN` | `STN BEGIN`/`STN CLEAR`: the station region holds data that is not ours (see `STN FORMAT FORCE`). An interrupted upload or clear of ours never causes it: that reads as state `BAD`. |
 | `ERR,CONFIRM` | A destructive command without its `YES` / `FORCE` |
 | `ERR,NOLOG` | The log is not usable (state OFF, FOREIGN or ERR) |
@@ -404,6 +412,7 @@ command".
 | `STN FORMAT FORCE` | none | Takes over a station region that holds foreign data (uploads are refused until then), like `LOG FORMAT FORCE` † |
 | `SCREEN` | 8 × `SCR,<row>,<256 hex>` | The display, section 9 |
 | `SPI READ <addr> <len>` | `SPI,<addr>,<hex>` per 32 bytes | Reads SPI flash at any address: addr is `0x` hex or decimal, len 1-256; the reply addr is 6 hex digits |
+| `TX <id> <value> [ABF\|EIF] [N=<n>] [LEAD=<ms>]` | none; the final line is `OK,TX,...` | Transmits one test burst, inside the ALERT app only. Section 7.6. |
 | `REBOOT` | none | `OK`, then a reset with the transmitter safely off (`DFU_SafeReset`). The port disappears and comes back once the radio has restarted. The OK itself can be lost to the reset. |
 
 Numbers in commands are decimal unless the table says otherwise. The line
@@ -579,8 +588,82 @@ HELP,LOG STAT|DUMP [n]|CLEAR YES|FORMAT FORCE
 HELP,STN INFO|GET id|BEGIN len crc32|W off hex|END|CLEAR YES
 HELP,SCREEN
 HELP,SPI READ addr len
+HELP,TX id value [ABF|EIF] [N=copies] [LEAD=ms]
 HELP,REBOOT
 OK
+```
+
+### 7.6 Test transmissions: TX
+
+`TX <id> <value> [ABF|EIF] [N=<copies>] [LEAD=<ms>]` makes the radio send
+one ALERT burst carrying `id` and `value`, the way a field station sends
+one, on the frequency the ALERT app listens on (`FREQ_MHZ`). It exists to
+test a path through the network end to end: Flood-Net's 🧪 Path test planner
+(cdomotor-g/MegaNet, `alert-send.js`) picks an address only one repeater
+passes on, has the radio send it with a value it chose, and then looks for
+that address and value in its database.
+
+**Transmitting needs a licence for the frequency.** The radio applies its own
+transmit rules (`ERR,LOCKED` below); it cannot know whether you may send.
+
+| Argument | Values | Default | Meaning |
+|---|---|---|---|
+| `id` | 0-8191 | | ALERT address |
+| `value` | 0-2047 | | The 11-bit value |
+| `ABF` / `EIF` | | `ABF` | Frame format. Every station in the captures sends ABF. |
+| `N=` | 1-4 | 1 | Copies of the frame in the burst, back to back |
+| `LEAD=` | 100-1000 | 300 | Preamble in ms: the idle tone before the first frame, which lets squelches open and decoders lock on |
+
+What goes on air:
+
+- An FM carrier on `FREQ_MHZ`, at the bandwidth and power the VFO is set
+  to, with no CTCSS or DCS and the microphone out of the path.
+- 300 baud AFSK from the BK4819's tone generator, retuned at every bit edge
+  and timed off the processor clock: 1300 Hz for mark (idle, a stop bit, a
+  1 data bit) and 2100 Hz for space (a start bit, a 0 data bit).
+- `LEAD` ms of mark, then `N` frames of four words (a start bit, eight data
+  bits LSB first, a stop bit), back to back, then 30 ms of mark.
+- That is the stations' own signal. The BST examples in section 5.3 are three
+  bursts captured off air, and the frames `TX` builds match them bit for bit
+  (`tools/alert/test_decode.c`, section 14). Through a model of this radio's
+  own demodulator, a `TX` burst decodes as theirs do, `pol` STD and `inv` 1
+  (`tools/alert/test_tx.py`).
+- Length: `LEAD` + 133.3 ms a copy + 30 ms; 463 ms with the defaults.
+
+It refuses, and sends nothing, when:
+
+| Reply | Why |
+|---|---|
+| `ERR,NOTINAPP` | The ALERT app is not running. |
+| `ERR,BUSY` | The squelch is open: someone is on the channel. Try again once it is clear. |
+| `ERR,WAIT` | The last `TX` ended less than 2 s ago. |
+| `ERR,LOCKED` | The radio's own rules for PTT refuse it: the frequency is outside the bands its F LOCK setting allows (with the channel's TX lock on), or the VFO is not FM. |
+| `ERR,BATT` | The battery is too low, or reads too high, to transmit (the PTT rule again). |
+| `ERR,RANGE` | `id`, `value`, `N` or `LEAD` out of range. |
+| `ERR,ARGS` | Anything else malformed. |
+
+While it sends, the app stops receiving: the screen holds still and the red
+LED is lit. It then receives again as it does after a retune, holds the noise
+floor for 500 ms as after any burst, and shows `TX <id>=<value>` for 1.5 s.
+An `EVT ... TX` line records the burst (while `CSV_OUT` is on), then the final
+line says what went out:
+`OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>`.
+
+The radio does not hear itself: it is not receiving while it sends. If a
+repeater passes the burst on, on the frequency the radio listens on, the
+relayed copy arrives like any other burst, as a `DEC` line with the same id
+and value a few seconds later.
+
+```
+> TX 4321 1234
+EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz
+OK,TX,4321,1234,ABF,1,300,463,151.5000
+> TX 4321 1234
+ERR,WAIT
+> TX 4321 1234 N=9
+ERR,RANGE
+> TX 4321 1234 FAST
+ERR,ARGS
 ```
 
 ## 8. Station upload
@@ -854,6 +937,7 @@ options:
 | `stations-upload [--filter F \| --all \| --blob B] [--chunk N] [--dry-run]` | Runs `gen_stations.py --blob` and uploads with `STN` |
 | `stations-clear [--yes]` | `STN CLEAR YES` |
 | `screenshot out.png [--scale N] [--invert]` | `SCREEN` to a 1-bit PNG |
+| `tx ID VALUE [--format ABF\|EIF] [--copies N] [--lead MS] [--repeat N --every S]` | `TX`: test bursts (section 7.6), each one's `OK,TX` reported |
 | `console [--quiet]` | Interactive passthrough |
 
 `python tools/alert/test_console.py` checks alertterm's parsers against every
@@ -895,3 +979,6 @@ change this page if it cannot.
 - **`STN FORMAT FORCE`.** The station region's version of `LOG FORMAT
   FORCE` (V2_SPEC: "same FOREIGN rule"; `ALERTSTN_Format` in
   `alert_stn.h`).
+- **`TX`.** Not in V2_SPEC at all: section 7.6 defines the command, its
+  `OK,TX` line, the `EVT TX` code and the `BUSY`, `WAIT`, `LOCKED` and `BATT`
+  reasons.

@@ -377,8 +377,15 @@ python tools/alert/alertterm.py log-download --csv decodes.csv
 python tools/alert/alertterm.py stations-upload --all      # whole of MegaNet, via gen_stations.py --blob
 python tools/alert/alertterm.py screenshot screen.png --scale 4
 python tools/alert/alertterm.py console                    # type HELP
+python tools/alert/alertterm.py tx 4321 1234 --repeat 3    # test bursts (inside the ALERT app; needs a licence)
 python tools/alert/test_console.py                         # its tests, against the doc's examples
 ```
+
+`tx` sends a test burst the way a field station would, on the frequency the
+app listens on: `docs/ALERT_SERIAL.md` section 7.6 says what goes on air and
+when the radio refuses. Flood-Net's Path test planner drives the same command
+and then looks for the reading in its database. `test_tx.py` puts the burst
+through the demodulator model on the host.
 
 `alertmon.py` shows `DEC` lines and re-decodes the bits of each `BST` line.
 `radio.py log` records everything, now to `logs/alert-*.log`. Only one of
@@ -420,7 +427,8 @@ see a case before flashing it.
 | `check_layout.py` | reads the screen code and fails on text past the glass, anything on row 6, or status fields that overlap. |
 | `capture_stats.py` | signal or noise, with a random baseline and the false-positive control. Feed it a log of the USB stream. |
 | `simdemod.py` | bit-exact model of `ALERT_AdcTick`, so a demodulator change can be measured before it is flashed. Its BER helper reports the *sense* as well as the rate, because "garbage" and "clean but inverted" need opposite fixes. |
-| `test_decode.c` | 13 host assertions on the decoder, including the inversion regression. Builds with `-Wall -Wextra -Werror`. |
+| `test_decode.c` | host assertions on the decoder, including the inversion regression, and on the TX encoder: its frames against three bursts captured off air. Builds with `-Wall -Wextra -Werror`. |
+| `test_tx.py` | the TX burst end to end: built as the firmware builds it, turned into audio with the tone generator's real frequencies, and decoded by `simdemod.py`'s model of the radio, clean and in noise. |
 | `wavdecode.py` | measures tones and rate from a recording, then decodes. |
 | `make_test_wav.py` | synthesises a burst with a known answer, at the real tones. |
 | `alertmon.py` | reads the live serial stream. |

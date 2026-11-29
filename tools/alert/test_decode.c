@@ -549,6 +549,90 @@ int main(void)
 		      ALERT_ScanSamples(sbuf, ns, spb, ALERT_POL_ANY, false, 12, r, 0) == 0);
 	}
 
+	/* 14. the TX side: ALERT_EncodeWords is the inverse of the decoder, and
+	 *     ALERT_TxBit sends what the stations send. */
+	{
+		uint8_t  w[4], ref[4];
+		uint32_t bad = 0, tried = 0;
+		AlertReading_t one;
+		for (uint32_t a = 0; a <= 8191u; a += 7u) {
+			for (uint32_t d = 0; d <= 2047u; d += 61u) {
+				for (uint8_t f = ALERT_FMT_ABF; f <= ALERT_FMT_EIF; f++) {
+					tried++;
+					if (!ALERT_EncodeWords(f, (uint16_t)a, (uint16_t)d, w)) { bad++; continue; }
+					uint32_t payload = 0;
+					for (uint8_t k = 0; k < 4; k++)
+						for (uint8_t i = 0; i < 8; i++)
+							payload |= (uint32_t)((w[k] >> i) & 1u) << (31u - (8u * k + i));
+					if (ALERT_DecodePayload32(payload, &one) != f || one.id != a || one.value != d)
+						bad++;
+				}
+			}
+		}
+		snprintf(label, sizeof label, "EncodeWords -> DecodePayload32 round trip, %u frames",
+		         (unsigned)tried);
+		check(label, bad == 0);
+		abf_words(4109, 1290, ref);
+		check("EncodeWords ABF == the test's own abf_words",
+		      ALERT_EncodeWords(ALERT_FMT_ABF, 4109, 1290, w) && memcmp(w, ref, 4) == 0);
+		eif_words(6129, 1599, ref);
+		check("EncodeWords EIF == the test's own eif_words",
+		      ALERT_EncodeWords(ALERT_FMT_EIF, 6129, 1599, w) && memcmp(w, ref, 4) == 0);
+		check("EncodeWords refuses id 8192, value 2048 and A2C",
+		      !ALERT_EncodeWords(ALERT_FMT_ABF, 8192, 1, w) && !ALERT_EncodeWords(ALERT_FMT_EIF, 1, 2048, w) &&
+		      !ALERT_EncodeWords(ALERT_FMT_A2C, 1, 1, w));
+
+		/* Three bursts captured off air at 151.5 MHz: the BST examples of
+		 * docs/ALERT_SERIAL.md 5.3, raw demodulator sense (2100 Hz = 1). The
+		 * frames ALERT_TxBit builds must appear in them bit for bit,
+		 * complemented: the demodulator calls 2100 Hz 1, the line calls it 0. */
+		static const struct { const char *hex; uint16_t nbits, at; uint8_t nfr; uint16_t id[2], v[2]; } CAP[3] = {
+			{ "0000003D2FCB08EE0109001060",             100, 26, 1, { 2088, 0 },    { 143, 0 } },
+			{ "0000004B599711DC6B599621FC0009C30440",   138, 25, 2, { 2443, 2442 }, { 142, 23 } },
+			{ "000000000029AFEAA8F4012901C040",         115, 42, 1, { 4109, 0 },    { 1290, 0 } },
+		};
+		for (int c = 0; c < 3; c++) {
+			uint8_t cap[60];
+			const size_t nh = strlen(CAP[c].hex) / 2u;
+			for (size_t i = 0; i < nh; i++) {
+				unsigned x;
+				sscanf(CAP[c].hex + 2u * i, "%2x", &x);
+				cap[i] = (uint8_t)x;
+			}
+			int same = 1;
+			for (uint8_t fr = 0; fr < CAP[c].nfr; fr++) {
+				AlertTxPlan_t p = { { 0 }, 1, 0, 0, 0 };
+				ALERT_EncodeWords(ALERT_FMT_ABF, CAP[c].id[fr], CAP[c].v[fr], p.words);
+				for (uint32_t n = 0; n < 40u; n++)
+					same &= ALERT_GetBit(cap, CAP[c].at + 40u * fr + n) == (ALERT_TxBit(&p, n) ^ 1u);
+			}
+			snprintf(label, sizeof label, "TxBit frames == off-air burst %d (%u, %u frame%s)", c + 1,
+			         (unsigned)CAP[c].id[0], (unsigned)CAP[c].nfr, CAP[c].nfr == 1 ? "" : "s");
+			check(label, same);
+		}
+
+		/* The whole burst as the radio would capture it decodes as the
+		 * stations' do, pol STD with the bits complemented, every copy. */
+		AlertTxPlan_t p = { { 0 }, 3, 0, 90, 9 };
+		ALERT_EncodeWords(ALERT_FMT_ABF, 4321, 1234, p.words);
+		const uint32_t nb = ALERT_TxLength(&p);
+		uint8_t raw[64];
+		memset(raw, 0, sizeof raw);
+		for (uint32_t i = 0; i < nb; i++)
+			if (!ALERT_TxBit(&p, i))
+				raw[i >> 3] |= (uint8_t)(0x80u >> (i & 7u));
+		check("TxLength 3 copies, lead 90, trail 9 == 219 bits", nb == 219u);
+		check("TxBit: preamble and trail are mark, past the end too",
+		      ALERT_TxBit(&p, 0) && ALERT_TxBit(&p, 89) && !ALERT_TxBit(&p, 90) &&
+		      ALERT_TxBit(&p, nb - 1u) && ALERT_TxBit(&p, nb + 50u));
+		n = ALERT_ScanBitsGated(raw, nb, ALERT_POL_STANDARD, 20, true, 12u, r, 8);
+		check("TX burst, as captured: STD inverted -> 3 x 4321 = 1234",
+		      n == 3 && r[0].id == 4321 && r[0].value == 1234 && r[2].id == 4321 && r[2].value == 1234);
+		n = ALERT_ScanBitsGated(raw, nb, ALERT_POL_STANDARD, 20, false, 12u, r, 8) +
+		    ALERT_ScanBitsGated(raw, nb, ALERT_POL_NEGATIVE, 20, true, 12u, r, 8);
+		check("TX burst, as captured: no other framing decodes it", n == 0);
+	}
+
 	printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "all tests passed",
 	       fails, fails == 1 ? "" : "s");
 	return fails != 0;

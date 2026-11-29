@@ -169,6 +169,28 @@ void    ALERT_CsvHeader(void);
 uint8_t ALERT_FormatRecord(char *out, const char *type, uint32_t seq, const AlertRecord_t *r);
 
 // ---------------------------------------------------------------------------
+// test transmission (the console's TX, docs/ALERT_SERIAL.md 7.3)
+
+typedef struct {
+	uint16_t id;          // ALERT address, 0-8191
+	uint16_t value;       // 0-2047
+	uint8_t  fmt;         // ALERT_FMT_ABF or ALERT_FMT_EIF
+	uint8_t  copies;      // frames in the burst, 1-4
+	uint16_t lead_ms;     // preamble, 100-1000 ms
+	uint16_t ms;          // set when sent: the burst's length on air
+	uint32_t freq;        // set when sent: the frequency, in 10 Hz units
+} AlertTxReq_t;
+
+// One burst on the frequency the app listens on, then back to receiving, and
+// an EVT TX line. Blocks for the whole burst: lead_ms + 133 ms a copy + 30.
+// NULL when sent (req->ms, req->freq filled in); otherwise the console's ERR reason:
+// NOTINAPP (outside the app), RANGE, BUSY (the squelch is open: the channel
+// is in use), WAIT (under 2 s since the last one ended), LOCKED (the radio's
+// own TX rules refuse the frequency, or the VFO is not FM), BATT (battery too
+// low or too high to transmit).
+const char *ALERT_Transmit(AlertTxReq_t *req);
+
+// ---------------------------------------------------------------------------
 // alert_ui.c
 
 enum { ALERT_VIEW_MAIN = 0, ALERT_VIEW_SETTINGS, ALERT_VIEW_DETAIL };

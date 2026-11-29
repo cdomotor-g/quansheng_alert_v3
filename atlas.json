@@ -18,9 +18,10 @@
   },
   "status": {
     "phase": "beta",
-    "updated": "2026-11-20",
-    "summary": "Receiver v2 decodes on air (22 of 22 bursts) and ships through quansheng_alert_ALL. A usability pass (2026-11-20) gave the screen four layouts, one big reading by default, a clear NEWEST / N NEWER marker, notes that confirm a key, and settings in the radio's own menu style with frequency and squelch first; it is drawn and checked on a computer but not yet tried on the radio.",
+    "updated": "2026-11-29",
+    "summary": "Receiver v2 decodes on air (22 of 22 bursts) and ships through quansheng_alert_ALL. New 2026-11-29: a TX console command makes the radio send a test burst (any address and value) the way a field station does, for Flood-Net's send-and-check path test; it matches three off-air captures bit for bit and decodes through a model of the demodulator, but has not been keyed on a real radio yet.",
     "next": [
+      "Key the new TX command on a real radio into a dummy load or a test receiver, then once on air with Flood-Net's send-and-check test (needs a licence for the frequency)",
       "Try the new layouts on the radio and keep or drop each from the owner's feedback (key 2 cycles them)",
       "Regenerate the built-in station table: Flood-Net now gives 451 sites, not 443",
       "Record which Flood-Net commit the built-in table was generated from",
@@ -63,6 +64,18 @@
       "status": "beta"
     },
     {
+      "id": "test-transmit",
+      "name": "Test transmitter",
+      "what": "The console's TX command: the radio sends one ALERT burst (ABF or EIF, any address and value) as a field station would, on the frequency the app listens on, for end-to-end path tests. Built from the BK4819 tone generator at 300 baud; host-checked against off-air captures.",
+      "paths": [
+        "App/app/alert.c",
+        "App/app/alert_decode.c",
+        "App/app/alert_decode.h",
+        "tools/alert/test_tx.py"
+      ],
+      "status": "beta"
+    },
+    {
       "id": "station-table",
       "name": "Station table",
       "what": "A built-in table of 443 South-East Queensland sites generated from Flood-Net, plus a fuller table that can be uploaded to SPI flash.",
@@ -88,7 +101,7 @@
     {
       "id": "console",
       "name": "USB serial interface",
-      "what": "Text console and records over USB-C (schema 2): HDR, DEC, BST, STA, EVT, settings, log dump, station upload and screen capture.",
+      "what": "Text console and records over USB-C (schema 2): HDR, DEC, BST, STA, EVT, settings, log dump, station upload, screen capture and TX test bursts.",
       "paths": [
         "App/app/alert_console.c",
         "App/app/alert_console.h",
@@ -109,7 +122,7 @@
     {
       "id": "ci",
       "name": "CI build and checks",
-      "what": "Builds the RescueOps image with ENABLE_ALERT=ON, confirms the app is in it, and runs the decoder, layout and menu-wiring checks.",
+      "what": "Builds the RescueOps image with ENABLE_ALERT=ON, confirms the app is in it, and runs the decoder, TX burst, layout and menu-wiring checks.",
       "paths": [
         ".github/workflows/main.yml"
       ],
@@ -151,7 +164,7 @@
     {
       "id": "serial-protocol",
       "name": "ALERT serial interface, schema 2",
-      "what": "What the radio sends and accepts on USB-C: line format, records, DTR rule, console commands, screen capture. Flood-Net's quansheng.js and RPi ALERT implement it.",
+      "what": "What the radio sends and accepts on USB-C: line format, records, DTR rule, console commands (TX test bursts included), screen capture. Flood-Net's quansheng.js and RPi ALERT implement it.",
       "component": "console",
       "paths": [
         "docs/ALERT_SERIAL.md",

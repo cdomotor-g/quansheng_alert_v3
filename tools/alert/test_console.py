@@ -137,6 +137,8 @@ EX = {
     'spi': 'SPI,1C0000,4153544201002C0A24C40000610A8F3E4D6567614E65743A3935663666386400',
     'scr1': 'SCR,1,FF' + '00' * 126 + 'FF',
     'ok': 'OK',
+    'tx_ok': 'OK,TX,4321,1234,ABF,1,300,463,151.5000',
+    'evt_tx': 'EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz',
     'err': 'ERR,RANGE',
 }
 
@@ -256,6 +258,18 @@ class TestDocExamples(unittest.TestCase):
         self.assertEqual(r['addr'], '1C0000')
         self.assertEqual(len(bytes.fromhex(r['hex'])), 32)
 
+    def test_tx_reply(self):
+        ok, detail = at.parse_final(EX['tx_ok'])
+        self.assertTrue(ok)
+        t = at.parse_tx(detail)
+        self.assertEqual((t['id'], t['value'], t['fmt'], t['copies'], t['lead_ms'], t['ms'], t['freq_mhz']),
+                         ('4321', '1234', 'ABF', '1', '300', '463', '151.5000'))
+        # 300 ms of preamble is 90 bits, one frame 40, the trail 9: 139 bits at 300 baud
+        self.assertEqual(int(t['ms']), (139 * 10 + 1) // 3)
+        self.assertIsNone(at.parse_tx('3 written'))
+        r = at.parse_record(EX['evt_tx'])
+        self.assertEqual((r['code'], r['detail']), ('TX', '4321 1234 ABF x1 463 ms 151.5000 MHz'))
+
     def test_final_lines(self):
         self.assertEqual(at.parse_final(EX['ok']), (True, ''))
         self.assertEqual(at.parse_final('OK,3 written'), (True, '3 written'))
@@ -331,7 +345,7 @@ class TestWholeDoc(unittest.TestCase):
                 self.assertEqual(len(line.split(',')) - 1, len(at.FIELDS[typ]), line[:40])
                 self.assertEqual(r.extra, [], line[:40])
             if typ == 'EVT':
-                self.assertIn(r['code'], ('BOOT', 'CENSUS', 'SET', 'LOG', 'STN', 'CLOCK'))
+                self.assertIn(r['code'], ('BOOT', 'CENSUS', 'SET', 'LOG', 'STN', 'CLOCK', 'TX'))
             if typ == 'DEC' or (typ == 'LOG' and 'payload_hex' in r):
                 self.assertEqual(len(line.split(',')) - 1, 21, line[:40])
                 check_payload(self, r)
