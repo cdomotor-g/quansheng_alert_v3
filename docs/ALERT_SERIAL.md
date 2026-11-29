@@ -299,7 +299,7 @@ the end of the line.
 | `LOG` | The log's state and fill (`OK 1045/5969`), at app entry; `APPEND FAIL` when a record could not be written. A console `LOG CLEAR`/`LOG FORMAT` sends none: its `OK` says it, and `LOG STAT` gives the state. |
 | `STN` | The station table in use and its site count, at app entry. A console upload or clear sends none: `STN INFO` gives the table in use. |
 | `CLOCK` | The clock was set: detail `SET` the first time, then `STEP <seconds>` (how far it moved) |
-| `TX` | A test burst went out (section 7.6): detail `<id> <value> <fmt> x<copies> <ms> ms <MHz> MHz` |
+| `TX` | A test burst went out (section 7.6): detail `<id> <value> <fmt> x<copies> <ms> ms <MHz> MHz <power>` |
 
 ```
 EVT,,5230,BOOT,POR 12
@@ -308,7 +308,7 @@ EVT,1790843760,61020,CLOCK,SET
 EVT,1790843790,91240,SET,SNR_REQ=14
 EVT,,5240,LOG,FOREIGN 0/0
 EVT,1790844100,402000,STN,SPI MegaNet:95f6f8d 2604
-EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz
+EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW5
 ```
 
 ## 6. Timing
@@ -412,7 +412,7 @@ command".
 | `STN FORMAT FORCE` | none | Takes over a station region that holds foreign data (uploads are refused until then), like `LOG FORMAT FORCE` † |
 | `SCREEN` | 8 × `SCR,<row>,<256 hex>` | The display, section 9 |
 | `SPI READ <addr> <len>` | `SPI,<addr>,<hex>` per 32 bytes | Reads SPI flash at any address: addr is `0x` hex or decimal, len 1-256; the reply addr is 6 hex digits |
-| `TX <id> <value> [ABF\|EIF] [N=<n>] [LEAD=<ms>]` | none; the final line is `OK,TX,...` | Transmits one test burst, inside the ALERT app only. Section 7.6. |
+| `TX <id> <value> [ABF\|EIF] [N=<n>] [LEAD=<ms>] [PWR=<level>]` | none; the final line is `OK,TX,...` | Transmits one test burst, inside the ALERT app only. Section 7.6. |
 | `REBOOT` | none | `OK`, then a reset with the transmitter safely off (`DFU_SafeReset`). The port disappears and comes back once the radio has restarted. The OK itself can be lost to the reset. |
 
 Numbers in commands are decimal unless the table says otherwise. The line
@@ -588,14 +588,14 @@ HELP,LOG STAT|DUMP [n]|CLEAR YES|FORMAT FORCE
 HELP,STN INFO|GET id|BEGIN len crc32|W off hex|END|CLEAR YES
 HELP,SCREEN
 HELP,SPI READ addr len
-HELP,TX id value [ABF|EIF] [N=copies] [LEAD=ms]
+HELP,TX id value [ABF|EIF] [N=copies] [LEAD=ms] [PWR=LOW1..LOW5|MID|HIGH]
 HELP,REBOOT
 OK
 ```
 
 ### 7.6 Test transmissions: TX
 
-`TX <id> <value> [ABF|EIF] [N=<copies>] [LEAD=<ms>]` makes the radio send
+`TX <id> <value> [ABF|EIF] [N=<copies>] [LEAD=<ms>] [PWR=<level>]` makes the radio send
 one ALERT burst carrying `id` and `value`, the way a field station sends
 one, on the frequency the ALERT app listens on (`FREQ_MHZ`). It exists to
 test a path through the network end to end: Flood-Net's 🧪 Path test planner
@@ -613,11 +613,31 @@ transmit rules (`ERR,LOCKED` below); it cannot know whether you may send.
 | `ABF` / `EIF` | | `ABF` | Frame format. Every station in the captures sends ABF. |
 | `N=` | 1-4 | 1 | Copies of the frame in the burst, back to back |
 | `LEAD=` | 100-1000 | 300 | Preamble in ms: the idle tone before the first frame, which lets squelches open and decoders lock on |
+| `PWR=` | `LOW1` `LOW2` `LOW3` `LOW4` `LOW5` `MID` `HIGH` | the VFO's | Transmit power for this burst only. The VFO's own power setting is left as it was. |
+
+The power levels are the firmware's own (the README's *Reworked output-power
+levels*), worked out from the radio's calibration exactly as PTT works them
+out, at the frequency the burst goes out on. Roughly, at VHF:
+
+| Level | About | dBm |
+|---|---|---|
+| `LOW1` | under 20 mW | under 13 |
+| `LOW2` | 125 mW | 21 |
+| `LOW3` | 250 mW | 24 |
+| `LOW4` | 500 mW | 27 |
+| `LOW5` | 1 W | 30 |
+| `MID` | 2 W | 33 |
+| `HIGH` | 5 W | 37 |
+
+They are about 3 dB apart, which is what lets Flood-Net's path test step the
+power down to find a path's fade margin (cdomotor-g/MegaNet, `alert-send.js`)
+without an inline attenuator. Each radio's output differs from these by a dB
+or two; measure yours with a power meter for a figure to rely on.
 
 What goes on air:
 
-- An FM carrier on `FREQ_MHZ`, at the bandwidth and power the VFO is set
-  to, with no CTCSS or DCS and the microphone out of the path.
+- An FM carrier on `FREQ_MHZ`, at the bandwidth the VFO is set to and the
+  power `PWR=` names (the VFO's when it names none), with no CTCSS or DCS and the microphone out of the path.
 - 300 baud AFSK from the BK4819's tone generator, retuned at every bit edge
   and timed off the processor clock: 1300 Hz for mark (idle, a stop bit, a
   1 data bit) and 2100 Hz for space (a start bit, a 0 data bit).
@@ -639,7 +659,7 @@ It refuses, and sends nothing, when:
 | `ERR,WAIT` | The last `TX` ended less than 2 s ago. |
 | `ERR,LOCKED` | The radio's own rules for PTT refuse it: the frequency is outside the bands its F LOCK setting allows (with the channel's TX lock on), or the VFO is not FM. |
 | `ERR,BATT` | The battery is too low, or reads too high, to transmit (the PTT rule again). |
-| `ERR,RANGE` | `id`, `value`, `N` or `LEAD` out of range. |
+| `ERR,RANGE` | `id`, `value`, `N` or `LEAD` out of range, or `PWR=` names no level. |
 | `ERR,ARGS` | Anything else malformed. |
 
 While it sends, the app stops receiving: the screen holds still and the red
@@ -647,7 +667,10 @@ LED is lit. It then receives again as it does after a retune, holds the noise
 floor for 500 ms as after any burst, and shows `TX <id>=<value>` for 1.5 s.
 An `EVT ... TX` line records the burst (while `CSV_OUT` is on), then the final
 line says what went out:
-`OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>`.
+`OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>,<power>`. `power` is
+the level that went out: the one `PWR=` named, or the VFO's, which can also be
+`USER` (the `SetPwr` menu's level). Builds from before `PWR=` existed end the line
+at `MHz` and answer `PWR=` with `ERR,ARGS`.
 
 The radio does not hear itself: it is not receiving while it sends. If a
 repeater passes the burst on, on the frequency the radio listens on, the
@@ -656,14 +679,19 @@ and value a few seconds later.
 
 ```
 > TX 4321 1234
-EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz
-OK,TX,4321,1234,ABF,1,300,463,151.5000
+EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW5
+OK,TX,4321,1234,ABF,1,300,463,151.5000,LOW5
 > TX 4321 1234
 ERR,WAIT
 > TX 4321 1234 N=9
 ERR,RANGE
 > TX 4321 1234 FAST
 ERR,ARGS
+> TX 4321 1234 PWR=LOW2
+EVT,1790844213,515410,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW2
+OK,TX,4321,1234,ABF,1,300,463,151.5000,LOW2
+> TX 4321 1234 PWR=10W
+ERR,RANGE
 ```
 
 ## 8. Station upload
@@ -937,7 +965,7 @@ options:
 | `stations-upload [--filter F \| --all \| --blob B] [--chunk N] [--dry-run]` | Runs `gen_stations.py --blob` and uploads with `STN` |
 | `stations-clear [--yes]` | `STN CLEAR YES` |
 | `screenshot out.png [--scale N] [--invert]` | `SCREEN` to a 1-bit PNG |
-| `tx ID VALUE [--format ABF\|EIF] [--copies N] [--lead MS] [--repeat N --every S]` | `TX`: test bursts (section 7.6), each one's `OK,TX` reported |
+| `tx ID VALUE [--format ABF\|EIF] [--copies N] [--lead MS] [--power LEVEL] [--repeat N --every S]` | `TX`: test bursts (section 7.6), each one's `OK,TX` reported |
 | `console [--quiet]` | Interactive passthrough |
 
 `python tools/alert/test_console.py` checks alertterm's parsers against every

@@ -994,6 +994,40 @@ static void RxPoll(void)
 // The tone generator's frequency word: scale_freq() in bk4829.c, which is static there.
 #define TONE_WORD(hz) ((uint16_t)((((uint32_t)(hz) * 1353245u) + (1u << 16)) >> 17))
 
+// The power levels by the names the console uses, OUTPUT_POWER_USER first
+// (settings.h). Roughly, at VHF (README): LOW1 under 20 mW, LOW2 125 mW,
+// LOW3 250 mW, LOW4 500 mW, LOW5 1 W, MID 2 W, HIGH 5 W: about 3 dB apart,
+// which is what lets Flood-Net step the power down for a fade-margin test.
+static const char *const kTxPower[] = { "USER", "LOW1", "LOW2", "LOW3", "LOW4", "LOW5", "MID", "HIGH" };
+
+const char *ALERT_TxPowerName(uint8_t level)
+{
+	return level < sizeof(kTxPower) / sizeof(kTxPower[0]) ? kTxPower[level] : "?";
+}
+
+uint8_t ALERT_TxPowerParse(const char *word)
+{
+	for (uint8_t i = OUTPUT_POWER_LOW1; i <= OUTPUT_POWER_HIGH; i++)
+		if (strcmp(word, kTxPower[i]) == 0)
+			return i;
+	return ALERT_TX_PWR_VFO;
+}
+
+// The PA bias for `level` at `f`: RADIO_ConfigureSquelchAndOutputPower's own
+// sum, worked on a copy of the VFO so the VFO keeps its power and squelch.
+// The copy transmits on its receive frequency, as the test burst does.
+static uint8_t TxBias(uint8_t level, uint32_t f)
+{
+	VFO_Info_t v = *gRxVfo;
+	FREQ_Config_t fc = *gRxVfo->pRX;
+	fc.Frequency   = f;
+	v.pRX          = &fc;
+	v.pTX          = &fc;
+	v.OUTPUT_POWER = level;
+	RADIO_ConfigureSquelchAndOutputPower(&v);
+	return v.TXP_CalculatedSetting;
+}
+
 static uint32_t txEnd10ms;       // SCHEDULER_Ticks10ms() when the last TX ended
 static bool     txEver;
 static uint32_t txVal, txTicks;  // SysTick VAL last seen; CPU ticks since the burst began
@@ -1012,7 +1046,7 @@ static void TxWait(uint32_t until)
 // Transmitter on at `f`, as RADIO_SetTxParameters does it for PTT, but on the
 // receive frequency, with no sub-tone, no compander and the microphone out of
 // the path: only the tone generator is heard.
-static void TxOn(uint32_t f)
+static void TxOn(uint32_t f, uint8_t bias)
 {
 	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, false);
 	BK4819_SetFrequency(f);
@@ -1022,7 +1056,7 @@ static void TxOn(uint32_t f)
 	BK4819_PickRXFilterPathBasedOnFrequency(f);
 	BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, true);
 	SYSTEM_DelayMs(5);
-	BK4819_SetupPowerAmplifier(gRxVfo->TXP_CalculatedSetting, f);
+	BK4819_SetupPowerAmplifier(bias, f);
 	SYSTEM_DelayMs(10);
 	BK4819_ExitSubAu();
 	BK4819_DisableScramble();
@@ -1044,7 +1078,8 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	if (!running)
 		return "NOTINAPP";
 	if (!ALERT_EncodeWords(q->fmt, q->id, q->value, plan.words) || !q->copies || q->copies > 4u ||
-	    q->lead_ms < 100u || q->lead_ms > 1000u)
+	    q->lead_ms < 100u || q->lead_ms > 1000u ||
+	    (q->power != ALERT_TX_PWR_VFO && (q->power < OUTPUT_POWER_LOW1 || q->power > OUTPUT_POWER_HIGH)))
 		return "RANGE";
 	// Listen before talk: a carrier on the channel now is someone else's.
 	if (sqOpen || draining || (BK4819_ReadRegister(BK4819_REG_0C) & 2u))
@@ -1067,6 +1102,10 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	plan.trail  = TX_TRAIL_BITS;
 	const uint32_t nbits = ALERT_TxLength(&plan);
 	const uint32_t tpb   = SystemCoreClock / 300u;         // CPU ticks a bit
+	// The VFO's own setting, as PTT uses it, unless the command named a level.
+	if (q->power == ALERT_TX_PWR_VFO)
+		q->power = gRxVfo->OUTPUT_POWER;
+	const uint8_t bias = TxBias(q->power, f);
 
 	// The receiver stops: no sampler, no speaker, no squelch interrupts.
 	ALERTUI_Draw();                   // the screen freezes for the burst; say so first
@@ -1080,7 +1119,7 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	BK4819_WriteRegister(BK4819_REG_3F, 0);
 	gCurrentFunction = FUNCTION_TRANSMIT;   // the DFU commands refuse while it is
 	DFU_WatchdogKick();
-	TxOn(f);
+	TxOn(f, bias);
 
 	// Mark from the first moment: the preamble is the idle tone.
 	uint8_t line = 1u;
@@ -1113,10 +1152,11 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	q->ms   = (uint16_t)((nbits * 10u + 1u) / 3u);
 	q->freq = f;
 	{
-		char d[48];
-		sprintf(d, "%u %u %s x%u %u ms %lu.%04lu MHz", q->id, q->value,
+		char d[56];
+		sprintf(d, "%u %u %s x%u %u ms %lu.%04lu MHz %s", q->id, q->value,
 		        q->fmt == ALERT_FMT_EIF ? "EIF" : "ABF", q->copies, q->ms,
-		        (unsigned long)(f / 100000u), (unsigned long)((f % 100000u) / 10u));
+		        (unsigned long)(f / 100000u), (unsigned long)((f % 100000u) / 10u),
+		        ALERT_TxPowerName(q->power));
 		EmitEvt("TX", d);
 		sprintf(d, "TX %u=%u", q->id, q->value);
 		ALERTUI_Note(d);

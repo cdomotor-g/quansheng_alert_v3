@@ -177,9 +177,18 @@ typedef struct {
 	uint8_t  fmt;         // ALERT_FMT_ABF or ALERT_FMT_EIF
 	uint8_t  copies;      // frames in the burst, 1-4
 	uint16_t lead_ms;     // preamble, 100-1000 ms
+	uint8_t  power;       // ALERT_TX_PWR_VFO, or an OUTPUT_POWER_LOW1..HIGH level; set when
+	                      // sent to the level that went out (OUTPUT_POWER_USER included)
 	uint16_t ms;          // set when sent: the burst's length on air
 	uint32_t freq;        // set when sent: the frequency, in 10 Hz units
 } AlertTxReq_t;
+
+#define ALERT_TX_PWR_VFO 0xFFu   // the power the VFO is set to, as PTT would use
+
+// The level's name as the console writes it: LOW1..LOW5, MID, HIGH, USER.
+const char *ALERT_TxPowerName(uint8_t level);
+// The level a console word names (LOW1..LOW5, MID, HIGH), or ALERT_TX_PWR_VFO.
+uint8_t     ALERT_TxPowerParse(const char *word);
 
 // One burst on the frequency the app listens on, then back to receiving, and
 // an EVT TX line. Blocks for the whole burst: lead_ms + 133 ms a copy + 30.
@@ -187,7 +196,7 @@ typedef struct {
 // NOTINAPP (outside the app), RANGE, BUSY (the squelch is open: the channel
 // is in use), WAIT (under 2 s since the last one ended), LOCKED (the radio's
 // own TX rules refuse the frequency, or the VFO is not FM), BATT (battery too
-// low or too high to transmit).
+// low or too high to transmit). req->power picks the transmit power.
 const char *ALERT_Transmit(AlertTxReq_t *req);
 
 // ---------------------------------------------------------------------------

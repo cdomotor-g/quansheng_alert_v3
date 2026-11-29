@@ -384,7 +384,9 @@ python tools/alert/test_console.py                         # its tests, against 
 `tx` sends a test burst the way a field station would, on the frequency the
 app listens on: `docs/ALERT_SERIAL.md` section 7.6 says what goes on air and
 when the radio refuses. Flood-Net's Path test planner drives the same command
-and then looks for the reading in its database. `test_tx.py` puts the burst
+and then looks for the reading in its database. `--power LOW1`…`HIGH` sends at
+one of the radio's power levels (about 3 dB apart) instead of the VFO's, which
+is how Flood-Net steps the power down for a fade-margin test. `test_tx.py` puts the burst
 through the demodulator model on the host.
 
 `alertmon.py` shows `DEC` lines and re-decodes the bits of each `BST` line.

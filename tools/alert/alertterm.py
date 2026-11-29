@@ -778,13 +778,14 @@ def cmd_set(args):
 
 
 def parse_tx(detail):
-    """The detail of TX's final line, 'TX,4321,1234,ABF,1,300,463,151.5000',
-    as a dict; None for anything else (docs/ALERT_SERIAL.md 7.6)."""
+    """The detail of TX's final line, 'TX,4321,1234,ABF,1,300,463,151.5000,LOW5',
+    as a dict; None for anything else (docs/ALERT_SERIAL.md 7.6). Builds from
+    before PWR= end at the frequency: power is then absent."""
     f = detail.split(',')
     if len(f) < 8 or f[0] != 'TX':
         return None
-    keys = ('id', 'value', 'fmt', 'copies', 'lead_ms', 'ms', 'freq_mhz')
-    return dict(zip(keys, f[1:8]))
+    keys = ('id', 'value', 'fmt', 'copies', 'lead_ms', 'ms', 'freq_mhz', 'power')
+    return dict(zip(keys, f[1:9]))
 
 
 TX_TIMEOUT = 5.0     # the longest burst (LEAD=1000, N=4) is 1.6 s, then the console's quiet wait
@@ -798,6 +799,8 @@ def cmd_tx(args):
         parts.append('N=%d' % args.copies)
     if args.lead != 300:
         parts.append('LEAD=%d' % args.lead)
+    if args.power:
+        parts.append('PWR=' + args.power)
     link = connect(args)
     try:
         for i in range(args.repeat):
@@ -805,10 +808,10 @@ def cmd_tx(args):
                 time.sleep(args.every)
             rep = link.command(' '.join(parts), timeout=TX_TIMEOUT)
             t = parse_tx(rep.detail) or {}
-            print('%s  sent %s=%s %s x%s, %s ms on air at %s MHz'
+            print('%s  sent %s=%s %s x%s, %s ms on air at %s MHz%s'
                   % (datetime.now().strftime('%H:%M:%S'), t.get('id', args.id), t.get('value', args.value),
                      t.get('fmt', args.format), t.get('copies', args.copies), t.get('ms', '?'),
-                     t.get('freq_mhz', '?')))
+                     t.get('freq_mhz', '?'), (', power ' + t['power']) if t.get('power') else ''))
     finally:
         link.close()
     return 0
@@ -1086,6 +1089,8 @@ def main(argv=None):
     p.add_argument('--format', choices=('ABF', 'EIF'), default='ABF')
     p.add_argument('--copies', type=int, default=1, help='frames in the burst, 1-4 (default 1)')
     p.add_argument('--lead', type=int, default=300, help='preamble in ms, 100-1000 (default 300)')
+    p.add_argument('--power', choices=('LOW1', 'LOW2', 'LOW3', 'LOW4', 'LOW5', 'MID', 'HIGH'),
+                   help='transmit power for these bursts (default: the VFO\'s)')
     p.add_argument('--repeat', type=int, default=1, help='bursts to send (default 1)')
     p.add_argument('--every', type=float, default=5.0, help='seconds between them (default 5; at least 2)')
     p.set_defaults(fn=cmd_tx)

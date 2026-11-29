@@ -287,7 +287,7 @@ static const char kHelp[] =
 	"HELP,LOG STAT|DUMP [n]|CLEAR YES|FORMAT FORCE\r\n"
 	"HELP,STN INFO|GET id|BEGIN len crc32|W off hex|END|CLEAR YES|FORMAT FORCE\r\n"
 	"HELP,SCREEN\r\nHELP,SPI READ addr len\r\n"
-	"HELP,TX id value [ABF|EIF] [N=copies] [LEAD=ms]\r\nHELP,REBOOT\r\n";
+	"HELP,TX id value [ABF|EIF] [N=copies] [LEAD=ms] [PWR=LOW1..LOW5|MID|HIGH]\r\nHELP,REBOOT\r\n";
 
 static void CmdInfo(void)
 {
@@ -519,9 +519,10 @@ static void CmdSpi(char *p)
 	Ok();
 }
 
-// TX <id> <value> [ABF|EIF] [N=<1-4>] [LEAD=<100-1000>]: one test burst on
-// the frequency the app listens on (alert.c, ALERT_Transmit). The final line
-// says what went out: OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>.
+// TX <id> <value> [ABF|EIF] [N=<1-4>] [LEAD=<100-1000>] [PWR=<level>]: one
+// test burst on the frequency the app listens on (alert.c, ALERT_Transmit).
+// The final line says what went out:
+// OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>,<power>.
 static void CmdTx(char *p)
 {
 	const char  *a = Tok(&p), *b = Tok(&p), *t;
@@ -532,6 +533,7 @@ static void CmdTx(char *p)
 	q.fmt     = ALERT_FMT_ABF;
 	q.copies  = 1;
 	q.lead_ms = 300;
+	q.power   = ALERT_TX_PWR_VFO;
 	if (!Num(a, &id, 10) || !Num(b, &v, 10)) {
 		Err("ARGS");
 		return;
@@ -545,7 +547,12 @@ static void CmdTx(char *p)
 			q.copies = (uint8_t)x;
 		else if (strncmp(t, "LEAD=", 5) == 0 && Num(t + 5, &x, 10) && x < 65536u)
 			q.lead_ms = (uint16_t)x;
-		else {
+		else if (strncmp(t, "PWR=", 4) == 0) {
+			if ((q.power = ALERT_TxPowerParse(t + 4)) == ALERT_TX_PWR_VFO) {
+				Err("RANGE");
+				return;
+			}
+		} else {
 			Err("ARGS");
 			return;
 		}
@@ -560,8 +567,9 @@ static void CmdTx(char *p)
 		Err(why);
 		return;
 	}
-	Say("OK,TX,%u,%u,%s,%u,%u,%u,%lu.%04lu\r\n", q.id, q.value, q.fmt == ALERT_FMT_EIF ? "EIF" : "ABF",
-	    q.copies, q.lead_ms, q.ms, (unsigned long)(q.freq / 100000u), (unsigned long)((q.freq % 100000u) / 10u));
+	Say("OK,TX,%u,%u,%s,%u,%u,%u,%lu.%04lu,%s\r\n", q.id, q.value, q.fmt == ALERT_FMT_EIF ? "EIF" : "ABF",
+	    q.copies, q.lead_ms, q.ms, (unsigned long)(q.freq / 100000u), (unsigned long)((q.freq % 100000u) / 10u),
+	    ALERT_TxPowerName(q.power));
 }
 
 static void Execute(void)
