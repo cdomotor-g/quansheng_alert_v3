@@ -299,7 +299,7 @@ the end of the line.
 | `LOG` | The log's state and fill (`OK 1045/5969`), at app entry; `APPEND FAIL` when a record could not be written. A console `LOG CLEAR`/`LOG FORMAT` sends none: its `OK` says it, and `LOG STAT` gives the state. |
 | `STN` | The station table in use and its site count, at app entry. A console upload or clear sends none: `STN INFO` gives the table in use. |
 | `CLOCK` | The clock was set: detail `SET` the first time, then `STEP <seconds>` (how far it moved) |
-| `TX` | A test burst went out (section 7.6): detail `<id> <value> <fmt> x<copies> <ms> ms <MHz> MHz <power>` |
+| `TX` | A test burst went out (section 7.6): detail `<id> <value> <fmt> x<copies> <ms> ms <MHz> MHz <power> RX <MHz> MHz`: the frequency it went out on, then the one the app listens on (`FREQ_MHZ`) |
 
 ```
 EVT,,5230,BOOT,POR 12
@@ -412,7 +412,7 @@ command".
 | `STN FORMAT FORCE` | none | Takes over a station region that holds foreign data (uploads are refused until then), like `LOG FORMAT FORCE` † |
 | `SCREEN` | 8 × `SCR,<row>,<256 hex>` | The display, section 9 |
 | `SPI READ <addr> <len>` | `SPI,<addr>,<hex>` per 32 bytes | Reads SPI flash at any address: addr is `0x` hex or decimal, len 1-256; the reply addr is 6 hex digits |
-| `TX <id> <value> [ABF\|EIF] [N=<n>] [LEAD=<ms>] [PWR=<level>]` | none; the final line is `OK,TX,...` | Transmits one test burst, inside the ALERT app only. Section 7.6. |
+| `TX <id> <value> [ABF\|EIF] [N=<n>] [LEAD=<ms>] [PWR=<level>] [TXF=<MHz>]` | none; the final line is `OK,TX,...` | Transmits one test burst, inside the ALERT app only: on `FREQ_MHZ`, or on `TXF` and straight back to listening on `FREQ_MHZ`. Section 7.6. |
 | `REBOOT` | none | `OK`, then a reset with the transmitter safely off (`DFU_SafeReset`). The port disappears and comes back once the radio has restarted. The OK itself can be lost to the reset. |
 
 Numbers in commands are decimal unless the table says otherwise. The line
@@ -595,9 +595,10 @@ OK
 
 ### 7.6 Test transmissions: TX
 
-`TX <id> <value> [ABF|EIF] [N=<copies>] [LEAD=<ms>] [PWR=<level>]` makes the radio send
+`TX <id> <value> [ABF|EIF] [N=<copies>] [LEAD=<ms>] [PWR=<level>] [TXF=<MHz>]` makes the radio send
 one ALERT burst carrying `id` and `value`, the way a field station sends
-one, on the frequency the ALERT app listens on (`FREQ_MHZ`). It exists to
+one, on the frequency the ALERT app listens on (`FREQ_MHZ`), or on `TXF`
+when it is given. It exists to
 test a path through the network end to end: Flood-Net's 🧪 Path test planner
 (cdomotor-g/MegaNet, `alert-send.js`) picks an address only one repeater
 passes on, has the radio send it with a value it chose, and then looks for
@@ -614,6 +615,29 @@ transmit rules (`ERR,LOCKED` below); it cannot know whether you may send.
 | `N=` | 1-4 | 1 | Copies of the frame in the burst, back to back |
 | `LEAD=` | 100-1000 | 300 | Preamble in ms: the idle tone before the first frame, which lets squelches open and decoders lock on |
 | `PWR=` | `LOW1` `LOW2` `LOW3` `LOW4` `LOW5` `MID` `HIGH` | the VFO's | Transmit power for this burst only. The VFO's own power setting is left as it was. |
+| `TXF=` | `130`-`174` MHz, e.g. `150.2` | `FREQ_MHZ` | The frequency to send this burst on. Rounded to the nearest 12.5 kHz channel, as `SET FREQ_MHZ` rounds, then checked against 130-174 MHz. For this burst only: it is never saved, and `FREQ_MHZ` is left as it was. |
+
+**Sending on one frequency, listening on another (`TXF=`).** Field stations
+send on a repeater's input frequency, and many repeaters pass bursts on on a
+different output frequency. Leave `FREQ_MHZ` on the output and give the input
+as `TXF`: the radio tunes to `TXF` for the burst alone, and the moment the
+carrier drops it is back receiving on `FREQ_MHZ`, in the same few tens of ms
+as after any `TX` (the receiver's reset is most of that). A repeater's copy,
+which starts a few hundred ms after the burst ends, arrives as a `DEC` line
+like any other burst. In order:
+
+1. The listening channel is checked, as without `TXF`: busy there is
+   `ERR,BUSY` (a burst arriving on `FREQ_MHZ` would be lost to the retune, and
+   the repeater could not be heard passing the test burst back over it).
+2. `WAIT`, the PTT rules (`LOCKED`, at `TXF`) and the battery (`BATT`).
+3. The receiver tunes to `TXF`, waits 20 ms for it to settle, then listens for
+   60 ms. Its squelch opening at any point is `ERR,BUSY`, and the receiver is
+   back on `FREQ_MHZ` straight away. So a `TXF` burst starts about 80 ms after
+   the command, against a few ms without.
+4. The burst, on `TXF`, with the power worked out for `TXF`.
+5. Straight back to receiving on `FREQ_MHZ`.
+
+`TXF` equal to `FREQ_MHZ` (after rounding) is the same as leaving it out.
 
 The power levels are the firmware's own (the README's *Reworked output-power
 levels*), worked out from the radio's calibration exactly as PTT works them
@@ -636,7 +660,7 @@ or two; measure yours with a power meter for a figure to rely on.
 
 What goes on air:
 
-- An FM carrier on `FREQ_MHZ`, at the bandwidth the VFO is set to and the
+- An FM carrier on `FREQ_MHZ` (or `TXF`), at the bandwidth the VFO is set to and the
   power `PWR=` names (the VFO's when it names none), with no CTCSS or DCS and the microphone out of the path.
 - 300 baud AFSK from the BK4819's tone generator, retuned at every bit edge
   and timed off the processor clock: 1300 Hz for mark (idle, a stop bit, a
@@ -655,32 +679,42 @@ It refuses, and sends nothing, when:
 | Reply | Why |
 |---|---|
 | `ERR,NOTINAPP` | The ALERT app is not running. |
-| `ERR,BUSY` | The squelch is open: someone is on the channel. Try again once it is clear. |
+| `ERR,BUSY` | The squelch is open: someone is on the channel. With `TXF`, on the listening channel (`FREQ_MHZ`) or on `TXF` (step 1 or 3 above). Try again once it is clear. |
 | `ERR,WAIT` | The last `TX` ended less than 2 s ago. |
-| `ERR,LOCKED` | The radio's own rules for PTT refuse it: the frequency is outside the bands its F LOCK setting allows (with the channel's TX lock on), or the VFO is not FM. |
+| `ERR,LOCKED` | The radio's own rules for PTT refuse it: the frequency it would send on (`TXF` when given) is outside the bands its F LOCK setting allows (with the channel's TX lock on), or the VFO is not FM. |
 | `ERR,BATT` | The battery is too low, or reads too high, to transmit (the PTT rule again). |
-| `ERR,RANGE` | `id`, `value`, `N` or `LEAD` out of range, or `PWR=` names no level. |
-| `ERR,ARGS` | Anything else malformed. |
+| `ERR,RANGE` | `id`, `value`, `N` or `LEAD` out of range, `PWR=` names no level, or `TXF=` is outside 130-174 MHz. |
+| `ERR,ARGS` | Anything else malformed, `TXF=` that is not a number among them (a sign, a comma, a unit, more than five decimals). |
 
 While it sends, the app stops receiving: the screen holds still and the red
 LED is lit. It then receives again as it does after a retune, holds the noise
 floor for 500 ms as after any burst, and shows `TX <id>=<value>` for 1.5 s.
 An `EVT ... TX` line records the burst (while `CSV_OUT` is on), then the final
 line says what went out:
-`OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>,<power>`. `power` is
-the level that went out: the one `PWR=` named, or the VFO's, which can also be
-`USER` (the `SetPwr` menu's level). Builds from before `PWR=` existed end the line
-at `MHz` and answer `PWR=` with `ERR,ARGS`.
+`OK,TX,<id>,<value>,<fmt>,<copies>,<lead_ms>,<ms>,<MHz>,<power>,<rx_MHz>`.
+
+| Field | Meaning |
+|---|---|
+| `MHz` | The frequency the burst went out on: `TXF` when given, else `FREQ_MHZ`. Four decimals. |
+| `power` | The level that went out: the one `PWR=` named, or the VFO's, which can also be `USER` (the `SetPwr` menu's level). |
+| `rx_MHz` | The frequency the app listened on before and listens on after: `FREQ_MHZ`. Four decimals. Equal to `MHz` without `TXF`. |
+
+Older builds give fewer fields, so read them by position and take what is
+there: builds from before `TXF=` end the line at `power` (they always sent on
+`FREQ_MHZ`, so `rx_MHz` is `MHz`) and answer `TXF=` with `ERR,ARGS`; builds
+from before `PWR=` end it at `MHz` and answer `PWR=` with `ERR,ARGS`. The
+`EVT TX` detail grows the same way: ` RX <rx_MHz> MHz` on the end.
 
 The radio does not hear itself: it is not receiving while it sends. If a
 repeater passes the burst on, on the frequency the radio listens on, the
 relayed copy arrives like any other burst, as a `DEC` line with the same id
-and value a few seconds later.
+and value a few seconds later. With `TXF` set to the repeater's input and
+`FREQ_MHZ` to its output, that is the repeater's copy and nothing else.
 
 ```
 > TX 4321 1234
-EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW5
-OK,TX,4321,1234,ABF,1,300,463,151.5000,LOW5
+EVT,1790844210,512340,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW5 RX 151.5000 MHz
+OK,TX,4321,1234,ABF,1,300,463,151.5000,LOW5,151.5000
 > TX 4321 1234
 ERR,WAIT
 > TX 4321 1234 N=9
@@ -688,11 +722,21 @@ ERR,RANGE
 > TX 4321 1234 FAST
 ERR,ARGS
 > TX 4321 1234 PWR=LOW2
-EVT,1790844213,515410,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW2
-OK,TX,4321,1234,ABF,1,300,463,151.5000,LOW2
+EVT,1790844213,515410,TX,4321 1234 ABF x1 463 ms 151.5000 MHz LOW2 RX 151.5000 MHz
+OK,TX,4321,1234,ABF,1,300,463,151.5000,LOW2,151.5000
 > TX 4321 1234 PWR=10W
 ERR,RANGE
+> TX 4321 1234 TXF=150.206
+EVT,1790844216,518480,TX,4321 1234 ABF x1 463 ms 150.2000 MHz LOW5 RX 151.5000 MHz
+OK,TX,4321,1234,ABF,1,300,463,150.2000,LOW5,151.5000
+> TX 4321 1234 TXF=180
+ERR,RANGE
+> TX 4321 1234 TXF=150.2MHz
+ERR,ARGS
 ```
+
+The `TXF=150.206` burst went out on 150.2000 MHz, the nearest 12.5 kHz
+channel, and the app was listening on 151.5000 MHz again as it ended.
 
 ## 8. Station upload
 
@@ -965,7 +1009,7 @@ options:
 | `stations-upload [--filter F \| --all \| --blob B] [--chunk N] [--dry-run]` | Runs `gen_stations.py --blob` and uploads with `STN` |
 | `stations-clear [--yes]` | `STN CLEAR YES` |
 | `screenshot out.png [--scale N] [--invert]` | `SCREEN` to a 1-bit PNG |
-| `tx ID VALUE [--format ABF\|EIF] [--copies N] [--lead MS] [--power LEVEL] [--repeat N --every S]` | `TX`: test bursts (section 7.6), each one's `OK,TX` reported |
+| `tx ID VALUE [--format ABF\|EIF] [--copies N] [--lead MS] [--power LEVEL] [--txf MHZ] [--repeat N --every S]` | `TX`: test bursts (section 7.6), each one's `OK,TX` reported |
 | `console [--quiet]` | Interactive passthrough |
 
 `python tools/alert/test_console.py` checks alertterm's parsers against every
@@ -1008,5 +1052,5 @@ change this page if it cannot.
   FORCE` (V2_SPEC: "same FOREIGN rule"; `ALERTSTN_Format` in
   `alert_stn.h`).
 - **`TX`.** Not in V2_SPEC at all: section 7.6 defines the command, its
-  `OK,TX` line, the `EVT TX` code and the `BUSY`, `WAIT`, `LOCKED` and `BATT`
-  reasons.
+  `OK,TX` line (with `TXF=`'s trailing listen frequency), the `EVT TX` code
+  and the `BUSY`, `WAIT`, `LOCKED` and `BATT` reasons.

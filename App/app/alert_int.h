@@ -180,7 +180,10 @@ typedef struct {
 	uint8_t  power;       // ALERT_TX_PWR_VFO, or an OUTPUT_POWER_LOW1..HIGH level; set when
 	                      // sent to the level that went out (OUTPUT_POWER_USER included)
 	uint16_t ms;          // set when sent: the burst's length on air
-	uint32_t freq;        // set when sent: the frequency, in 10 Hz units
+	uint32_t txf;         // 0: send on FREQ_MHZ; else the frequency to send on, 10 Hz units,
+	                      // a 12.5 kHz channel in 130-174 MHz (ALERT_FreqParse). Never saved.
+	uint32_t freq;        // set when sent: the frequency it went out on, in 10 Hz units
+	uint32_t rx;          // set when sent: FREQ_MHZ, where the app listened before and after
 } AlertTxReq_t;
 
 #define ALERT_TX_PWR_VFO 0xFFu   // the power the VFO is set to, as PTT would use
@@ -190,13 +193,19 @@ const char *ALERT_TxPowerName(uint8_t level);
 // The level a console word names (LOW1..LOW5, MID, HIGH), or ALERT_TX_PWR_VFO.
 uint8_t     ALERT_TxPowerParse(const char *word);
 
-// One burst on the frequency the app listens on, then back to receiving, and
+// A frequency in MHz as SET FREQ_MHZ and TX's TXF= take it: to the nearest
+// 12.5 kHz channel, then 130-174 MHz. NULL and *f (10 Hz units), or ARGS or RANGE.
+const char *ALERT_FreqParse(const char *mhz, uint32_t *f);
+
+// One burst on the frequency the app listens on (or on req->txf, the receiver
+// returning to FREQ_MHZ straight after), then back to receiving, and
 // an EVT TX line. Blocks for the whole burst: lead_ms + 133 ms a copy + 30.
 // NULL when sent (req->ms, req->freq filled in); otherwise the console's ERR reason:
 // NOTINAPP (outside the app), RANGE, BUSY (the squelch is open: the channel
-// is in use), WAIT (under 2 s since the last one ended), LOCKED (the radio's
-// own TX rules refuse the frequency, or the VFO is not FM), BATT (battery too
-// low or too high to transmit). req->power picks the transmit power.
+// is in use; with txf, the listening channel or the txf one), WAIT (under 2 s
+// since the last one ended), LOCKED (the radio's own TX rules refuse the
+// frequency sent on, or the VFO is not FM), BATT (battery too low or too high
+// to transmit). req->power picks the transmit power.
 const char *ALERT_Transmit(AlertTxReq_t *req);
 
 // ---------------------------------------------------------------------------

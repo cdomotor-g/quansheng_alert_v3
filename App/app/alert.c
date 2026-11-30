@@ -988,9 +988,16 @@ static void RxPoll(void)
 // bit, is ALERT_TxBit's, which tools/alert/test_decode.c holds against three
 // bursts captured off air.
 
+// FREQ, and TX's TXF=, in units of 10 Hz, inside the 2 m / VHF range the
+// receiver can actually tune.
+#define FREQ_MIN 13000000        // 130 MHz
+#define FREQ_MAX 17400000        // 174 MHz
+
 #define TX_GAP_TICKS  200u       // 10 ms ticks from the end of one TX to the next: 2 s
 #define TX_TONE_GAIN  66u        // TONE1 tuning gain: the 1750 Hz tone burst's (BK4819_TransmitTone)
 #define TX_TRAIL_BITS 9u         // mark after the last stop bit (30 ms) before the carrier drops
+#define TXF_SETTLE_MS 20u        // TXF=: after tuning the receiver there, before its squelch counts
+#define TXF_LISTEN_MS 60u        // TXF=: then how long it listens for someone already on it
 // The tone generator's frequency word: scale_freq() in bk4829.c, which is static there.
 #define TONE_WORD(hz) ((uint16_t)((((uint32_t)(hz) * 1353245u) + (1u << 16)) >> 17))
 
@@ -1015,7 +1022,7 @@ uint8_t ALERT_TxPowerParse(const char *word)
 
 // The PA bias for `level` at `f`: RADIO_ConfigureSquelchAndOutputPower's own
 // sum, worked on a copy of the VFO so the VFO keeps its power and squelch.
-// The copy transmits on its receive frequency, as the test burst does.
+// The copy transmits at `f`: FREQ_MHZ, or the burst's TXF=.
 static uint8_t TxBias(uint8_t level, uint32_t f)
 {
 	VFO_Info_t v = *gRxVfo;
@@ -1070,18 +1077,51 @@ static void TxOn(uint32_t f, uint8_t bias)
 	SYSTEM_DelayMs(20);
 }
 
+// TXF=: the receiver to `f` for a moment, to hear whether anyone is on it.
+// Only the synthesizer and the RF filter move, and the chip is re-latched the
+// way the spectrum view re-latches it (spectrum.c, SetF); the squelch itself
+// is left as it is. True when the squelch opened at any point in the window.
+// The caller either transmits next (TxOn tunes the chip again) or puts the
+// receiver back with RADIO_SetupRegisters and RxArm.
+static bool BusyAt(uint32_t f)
+{
+	uint16_t reg30;
+	bool     busy = false;
+
+	AUDIO_AudioPathOff();            // not a moment of the other channel's audio
+	BK4819_SetFrequency(f);
+	BK4819_PickRXFilterPathBasedOnFrequency(f);
+	reg30 = BK4819_ReadRegister(BK4819_REG_30);
+	BK4819_WriteRegister(BK4819_REG_30, 0);
+	BK4819_WriteRegister(BK4819_REG_30, reg30);
+	SYSTEM_DelayMs(TXF_SETTLE_MS);
+	for (uint32_t ms = 0; ms < TXF_LISTEN_MS && !busy; ms++) {
+		busy = (BK4819_ReadRegister(BK4819_REG_0C) & 2u) != 0;
+		SYSTEM_DelayMs(1);
+	}
+	DFU_WatchdogKick();
+	return busy;
+}
+
 const char *ALERT_Transmit(AlertTxReq_t *q)
 {
 	AlertTxPlan_t  plan;
-	const uint32_t f = gRxVfo->pRX->Frequency;
+	const uint32_t rx = gRxVfo->pRX->Frequency;   // FREQ_MHZ: where the app listens, before and after
+	uint32_t       f  = rx;                       // where the burst goes out
 
 	if (!running)
 		return "NOTINAPP";
 	if (!ALERT_EncodeWords(q->fmt, q->id, q->value, plan.words) || !q->copies || q->copies > 4u ||
 	    q->lead_ms < 100u || q->lead_ms > 1000u ||
-	    (q->power != ALERT_TX_PWR_VFO && (q->power < OUTPUT_POWER_LOW1 || q->power > OUTPUT_POWER_HIGH)))
+	    (q->power != ALERT_TX_PWR_VFO && (q->power < OUTPUT_POWER_LOW1 || q->power > OUTPUT_POWER_HIGH)) ||
+	    (q->txf && (q->txf < FREQ_MIN || q->txf > FREQ_MAX || q->txf % 1250u)))
 		return "RANGE";
-	// Listen before talk: a carrier on the channel now is someone else's.
+	if (q->txf)
+		f = q->txf;
+	// Listen before talk: a carrier on the channel now is someone else's. With
+	// TXF= this is the listening channel (a burst arriving there would be lost
+	// to the retune, and a repeater busy there could not be heard passing the
+	// test burst back); the TXF channel itself is heard last, below.
 	if (sqOpen || draining || (BK4819_ReadRegister(BK4819_REG_0C) & 2u))
 		return "BUSY";
 	if (txEver && SCHEDULER_Ticks10ms() - txEnd10ms < TX_GAP_TICKS)
@@ -1095,6 +1135,14 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 		return "LOCKED";
 	if (gBatteryDisplayLevel == 0 || gBatteryDisplayLevel > 6)
 		return "BATT";
+	// TXF= elsewhere: listen there too, before anything else moves. Busy, and
+	// the receiver goes straight back to FREQ_MHZ, as after any retune.
+	if (f != rx && BusyAt(f)) {
+		RADIO_SetupRegisters(true);
+		RxArm();
+		redraw = true;
+		return "BUSY";
+	}
 
 	plan.copies = q->copies;
 	plan.gap    = 0;                                       // as the stations send them
@@ -1141,6 +1189,9 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	// Carrier off, and back to receiving exactly as Tune() leaves it:
 	// RADIO_SetupRegisters drops the PA, its bias and the red LED, and
 	// FUNCTION_Foreground after a transmission resets the display controller.
+	// It tunes to the VFO's frequency, which TXF= never touched: so after a
+	// TXF= burst the receiver is back on FREQ_MHZ in the same few tens of ms
+	// (RxArm's FSK reset is most of it) as after any other.
 	BK4819_EnterTxMute();
 	BK4819_WriteRegister(BK4819_REG_70, 0);
 	RADIO_SetupRegisters(true);
@@ -1151,12 +1202,14 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	redraw    = true;
 	q->ms   = (uint16_t)((nbits * 10u + 1u) / 3u);
 	q->freq = f;
+	q->rx   = rx;
 	{
-		char d[56];
-		sprintf(d, "%u %u %s x%u %u ms %lu.%04lu MHz %s", q->id, q->value,
+		char d[72];
+		sprintf(d, "%u %u %s x%u %u ms %lu.%04lu MHz %s RX %lu.%04lu MHz", q->id, q->value,
 		        q->fmt == ALERT_FMT_EIF ? "EIF" : "ABF", q->copies, q->ms,
 		        (unsigned long)(f / 100000u), (unsigned long)((f % 100000u) / 10u),
-		        ALERT_TxPowerName(q->power));
+		        ALERT_TxPowerName(q->power),
+		        (unsigned long)(rx / 100000u), (unsigned long)((rx % 100000u) / 10u));
 		EmitEvt("TX", d);
 		sprintf(d, "TX %u=%u", q->id, q->value);
 		ALERTUI_Note(d);
@@ -1427,11 +1480,8 @@ static void SetSquelch(int lvl)
 	ApplySquelch();
 }
 
-// FREQ, in units of 10 Hz, inside the 2 m / VHF range the receiver can
-// actually tune. Saved with the VFO so it survives leaving the app; another
-// channel has another floor.
-#define FREQ_MIN 13000000        // 130 MHz
-#define FREQ_MAX 17400000        // 174 MHz
+// FREQ_MIN and FREQ_MAX (the TX section, above) bound FREQ. Saved with the
+// VFO so it survives leaving the app; another channel has another floor.
 
 static void Tune(int32_t f)
 {
@@ -1545,6 +1595,21 @@ static bool Fixed(const char *s, uint8_t dec, int32_t *v)
 	return digit;
 }
 
+// A frequency in MHz as SET FREQ_MHZ and TX's TXF= take it: up to five
+// decimals, to the nearest 12.5 kHz channel, then 130-174 MHz. *f in 10 Hz.
+const char *ALERT_FreqParse(const char *mhz, uint32_t *f)
+{
+	int32_t x;
+
+	if (!Fixed(mhz, 5, &x))
+		return "ARGS";
+	x = (x + 625) / 1250 * 1250;         // the nearest 12.5 kHz channel
+	if (x < FREQ_MIN || x > FREQ_MAX)
+		return "RANGE";
+	*f = (uint32_t)x;
+	return NULL;
+}
+
 // The console's SET used to walk ALERT_SetStep towards the value: a retune
 // (30 ms in BK4819_ResetFSK) per 12.5 kHz of FREQ, the side effects of every
 // value passed on the way, and all of it undone after a refusal. This goes
@@ -1589,12 +1654,12 @@ const char *ALERT_SetTo(uint8_t row, const char *v)
 			gAlertCfg.snr_req = (uint8_t)x;
 			Changed(row);
 			break;
-		case SET_FREQ:
-			if (!Fixed(v, 5, &x))
-				return "ARGS";
-			x = (x + 625) / 1250 * 1250;         // the nearest 12.5 kHz channel
-			if (x < FREQ_MIN || x > FREQ_MAX)
-				return "RANGE";
+		case SET_FREQ: {
+			uint32_t fx;
+			const char *why = ALERT_FreqParse(v, &fx);
+			if (why)
+				return why;
+			x = (int32_t)fx;
 			if (!running)
 				return "NOTINAPP";
 			if ((uint32_t)x == gRxVfo->pRX->Frequency)
@@ -1602,6 +1667,7 @@ const char *ALERT_SetTo(uint8_t row, const char *v)
 			Tune(x);
 			Changed(row);
 			break;
+		}
 		case SET_SQL:
 			if (!Fixed(v, 1, &x))
 				return "ARGS";

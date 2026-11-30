@@ -18,10 +18,10 @@
   },
   "status": {
     "phase": "beta",
-    "updated": "2026-11-29",
-    "summary": "Receiver v2 decodes on air (22 of 22 bursts) and ships through quansheng_alert_ALL. New 2026-11-29: a TX console command makes the radio send a test burst (any address and value) the way a field station does, for Flood-Net's send-and-check path test; it matches three off-air captures bit for bit and decodes through a model of the demodulator, but has not been keyed on a real radio yet.",
+    "updated": "2026-11-30",
+    "summary": "Receiver v2 decodes on air (22 of 22 bursts) and ships through quansheng_alert_ALL. New 2026-11-29: a TX console command makes the radio send a test burst (any address and value) the way a field station does, for Flood-Net's send-and-check path test; it matches three off-air captures bit for bit and decodes through a model of the demodulator, but has not been keyed on a real radio yet. New 2026-11-30: TX takes TXF=<MHz> to send on one frequency (a repeater's input) and listen again on FREQ_MHZ (its output) straight after; Flood-Net sends with it.",
     "next": [
-      "Key the new TX command on a real radio into a dummy load or a test receiver, then once on air with Flood-Net's send-and-check test (needs a licence for the frequency)",
+      "Key the TX command on a real radio into a dummy load or a test receiver, with and without TXF=, then once on air with Flood-Net's send-and-check test through a repeater (needs a licence for the frequency)",
       "Try the new layouts on the radio and keep or drop each from the owner's feedback (key 2 cycles them)",
       "Regenerate the built-in station table: Flood-Net now gives 451 sites, not 443",
       "Record which Flood-Net commit the built-in table was generated from",
