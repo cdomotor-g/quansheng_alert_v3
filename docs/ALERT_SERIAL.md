@@ -261,6 +261,13 @@ BST,16,1790843962,263880,-88,-121,455,1,115,000000000029AFEAA8F4012901C040
 These are real bursts, and each decodes (complemented, polarity STD) to the
 DEC lines above with the same `uptime_ms`.
 
+A frame in a burst's bits is taken only when idle bits sit right before it:
+at least 10, or at least 4 when its address is in the station table (since
+2026-12-02; 12 before). The bits start when the squelch opens, so a
+transmitter whose lead-in is shorter than the squelch-open delay (`SQ_DELAY`)
+plus that much loses the front of its first frame, and its burst comes out
+as a short BST (about 140-180 ms, 43-56 bits) with `nframes` 0.
+
 ### 5.4 STA: status, every 10 s
 
 | # | Field | Type | Unit | Range | Meaning |
@@ -429,6 +436,7 @@ shapes of `HELP`, `INFO`, `TIME`, `GET`, `STN INFO` and `SPI` are †. The
 |---|---|---|---|
 | `FREQ_MHZ` | `130`-`174`, e.g. `151.5000` | as stored | Set to the nearest 12.5 kHz channel, in one retune. `GET` gives four decimals, so a 12.5 kHz channel such as `151.5125` reads in full; `SET` takes up to five. |
 | `SQL_LEVEL` | `0.0`-`9.0`, e.g. `3.0` | as stored | |
+| `SQ_DELAY` | `0`-`7` | 5 | How long the radio chip waits, with a signal there, before it calls the squelch open (REG_4E bits 13-11; how long a step is, the chip's makers do not say). Lower opens sooner, so less of a burst's lead-in is lost before sampling starts; it may also let more noise flickers open the squelch, which SQ_GATE and the 100 ms minimum still filter. Every build before 2026-12-02 used 5. |
 | `SPEAKER` | `OFF` `SQL` `ON` | SQL | SQL = speaker on only while the squelch is open |
 | `LAYOUT` | `BIG` `TWO` `CLASSIC` `LIST` | BIG | How the readings fill the radio's screen: one big, two, three (the first layout), or six a row each. Key `2` steps through them. |
 | `VOICE` | `OFF` `ON` | OFF | Read new readings out loud. Only builds with the voice prompts can; the published build has none, and its settings screen leaves this row out. |
@@ -480,6 +488,7 @@ INFO,log,OK,1040,5969
 INFO,stn,BUILTIN MegaNet:95f6f8d,443,BUILTIN
 GET,FREQ_MHZ,151.5000
 GET,SQL_LEVEL,3.0
+GET,SQ_DELAY,5
 GET,SPEAKER,SQL
 GET,LAYOUT,BIG
 GET,VOICE,OFF

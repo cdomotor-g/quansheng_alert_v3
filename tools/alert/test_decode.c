@@ -448,6 +448,20 @@ int main(void)
 		      n == 1 && r[0].id == 6129);
 	}
 
+	/* 11c. off air, 2026-12-02 (BST seq 162): a short lead-in, only 10 idle
+	 *      bits ahead of a clean ABF frame for 1783. The firmware's gate is 10
+	 *      bits since then (alert.c IDLE_GATE_BITS); 12 threw it away. */
+	{
+		static const uint8_t SHORT_LEAD[] = {
+			0x00, 0x22, 0x29, 0x2B, 0xA0, 0xBE, 0x00, 0x12, 0x14, 0x40, 0x18,
+		};
+		n = ALERT_ScanBitsGated(SHORT_LEAD, 85, ALERT_POL_STANDARD, 20, true, 10, r, 8);
+		check("ScanBitsGated, off-air 10 idle bits, gate 10 -> ABF 1783 = 58 at bit 10",
+		      n == 1 && r[0].id == 1783 && r[0].value == 58 && r[0].bit_pos == 10);
+		n = ALERT_ScanBitsGated(SHORT_LEAD, 85, ALERT_POL_STANDARD, 20, true, 12, r, 8);
+		check("ScanBitsGated, off-air 10 idle bits, gate 12 -> nothing", n == 0);
+	}
+
 	/* 11b. off air, 2026-09-30, through the PA4 audio route: Bundamba 2044 sent
 	 *      40 bits that do not frame between its preamble and the real frame.
 	 *      The strictly back-to-back look-back has to let it through the gate. */

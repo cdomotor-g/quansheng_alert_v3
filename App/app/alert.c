@@ -63,6 +63,8 @@
 //         (ALERTADC_SetChoice numbering), <4> PA8 needed by that pin
 //   b[3]  <7> LAYOUT has been saved, <1:0> LAYOUT (ALERT_LAYOUT_*). Every
 //         build before LAYOUT wrote 0 here, which reads as the default.
+//         <4:2> SQ DELAY XOR 5: every build before SQ DELAY wrote 0 here,
+//         which reads as 5, the delay those builds always used.
 //   b[4]  <7:4> CFG_MAGIC, <3:1> layout version, <0> confirm
 //
 // POLARITY is no longer a setting (V2_SPEC 5 does not list it): the decoder
@@ -104,6 +106,7 @@ static void DefaultConfig(void)
 	gAlertCfg.confirm      = false;
 	gAlertCfg.gate         = true;
 	gAlertCfg.snr_req      = ALERT_SNR_DEFAULT;
+	gAlertCfg.sq_delay     = ALERT_SQD_DEFAULT;
 	gAlertCfg.debug        = false;
 	gAlertCfg.adc_pin      = 0;
 	gAlertCfg.adc_pa8      = false;
@@ -142,6 +145,7 @@ static void LoadConfig(void)
 		gAlertCfg.snr_req = b[1] >> 3;
 		if ((b[3] & 0x80u) && (b[3] & 3u) < ALERT_LAYOUT_N)
 			gAlertCfg.layout = b[3] & 3u;
+		gAlertCfg.sq_delay = (uint8_t)(((b[3] >> 2) & 7u) ^ ALERT_SQD_DEFAULT);
 	}
 	if (gAlertCfg.speaker > ALERT_SPK_ON)    gAlertCfg.speaker  = ALERT_SPK_SQL;
 	if (gAlertCfg.snr_req < ALERT_SNR_MIN || gAlertCfg.snr_req > ALERT_SNR_MAX)
@@ -165,7 +169,7 @@ static void StoreConfig(void)
 	b[1] = (uint8_t)((gAlertCfg.speaker & 3u) | ((gAlertCfg.snr_req & 31u) << 3));
 	b[2] = (uint8_t)((gAlertCfg.adc_ok ? CFG_ADC_OK : 0u) | ((gAlertCfg.adc_pin & 3u) << 2) |
 	                 (gAlertCfg.adc_pa8 << 4));
-	b[3] = (uint8_t)(0x80u | (gAlertCfg.layout & 3u));
+	b[3] = (uint8_t)(0x80u | (gAlertCfg.layout & 3u) | (((gAlertCfg.sq_delay ^ ALERT_SQD_DEFAULT) & 7u) << 2));
 	b[4] = (uint8_t)(CFG_MAGIC | (CFG_VERSION << 1) | (gAlertCfg.confirm ? 1u : 0u));
 }
 
@@ -522,6 +526,8 @@ static bool     blocked;
 // It stays because the demodulator has been running across it all along, so
 // the ADC's bits and a squelch flicker's being one burst are unchanged.
 #define DRAIN_MS       40u       // squelch lost -> BurstFinish
+#define IDLE_GATE_BITS  10u      // idle bits before a frame (was 12 to 2026-12-02)
+#define IDLE_GATE_KNOWN 4u       // ... when nothing passes that, for table stations only
 #define BURST_MAX_MS   1500u     // longer than this is not an ALERT burst
 // SPEAKER=SQL switching the amplifier on at the squelch open puts its turn-on
 // step and pop on PA4. When BurstStart switches it on itself it skips 20 ms of
@@ -529,7 +535,7 @@ static bool     blocked;
 // much later instead. nowMs moves in 10 ms steps, so 30 is 20-30 ms real.
 #define SPK_SETTLE_MS  30u
 // A stall a burst absorbs. Its sampling starts SPK_SETTLE_MS after the edge
-// anyway, the decoder needs 12 idle bits (40 ms) ahead of a frame and no
+// anyway, the decoder needs 10 idle bits (33 ms) ahead of a frame and no
 // more, and the check bits reject whatever is not a frame. A console line or
 // a log record is a few ms, a sector erase usually tens: tainting the next
 // burst after each of those threw away bursts that decode. Past ~100 ms the
@@ -551,6 +557,18 @@ static void Stalled(uint32_t t0)
 // received from after one. The squelch interrupts stay enabled as they always
 // were: REG_0C<1> is what the loop reads, and the bounded service in RxPoll
 // keeps REG_02 clear.
+// SQ DELAY: how long the chip waits, with the signal there, before it calls
+// the squelch open (REG_4E<13:11>, 0-7; the step's length is undocumented).
+// BK4819_SetupSquelch always writes 5, and RADIO_SetupRegisters calls it, so
+// this goes on after both, here in RxArm. A burst's lead-in that the delay
+// uses up is never sampled: on air, bursts with short lead-ins came out
+// 12-20 bits short at the front (2026-12-02).
+static void ApplySqDelay(void)
+{
+	const uint16_t v = BK4819_ReadRegister(BK4819_REG_4E);
+	BK4819_WriteRegister(BK4819_REG_4E, (uint16_t)((v & ~(7u << 11)) | ((gAlertCfg.sq_delay & 7u) << 11)));
+}
+
 static void RxArm(void)
 {
 	BK4819_ResetFSK();
@@ -567,6 +585,7 @@ static void RxArm(void)
 	// demodulated audio, and the speaker has its own gate.
 	BK4819_SetAF(BK4819_AF_FM);
 	AudioPath();
+	ApplySqDelay();
 
 	blocked = true;
 	if (sqOpen || draining)
@@ -821,13 +840,32 @@ static void BurstFinish(void)
 	lastBits = adcN;
 
 	// Decode, both data senses; the polarity argument covers both framings.
-	// Gated: the demodulator starts at the squelch open, well inside the
-	// preamble, so a real frame always has its 12 idle bits.
+	// Gated: a real frame follows its preamble, so demand IDLE_GATE_BITS of
+	// idle right before it. Not every transmitter's preamble outlasts the
+	// squelch-open delay and the settle (2026-12-02: a clean 1783 frame with
+	// 10 idle bits ahead of it was thrown away at the old 12). When nothing
+	// passes, look again with only IDLE_GATE_KNOWN bits, keeping table
+	// stations only: on random bits the short gate alone finds a frame in
+	// 0.2% of bursts, and an address in the table is a further 1-in-10 or so.
 	if (adcN >= 40u) {
-		na  = ALERT_ScanBitsGated(adcBits, adcN, gAlertCfg.polarity, 20, false, 12u, r, 12);
+		na  = ALERT_ScanBitsGated(adcBits, adcN, gAlertCfg.polarity, 20, false, IDLE_GATE_BITS, r, 12);
 		na0 = na;
 		if (na < 12)
-			na += ALERT_ScanBitsGated(adcBits, adcN, gAlertCfg.polarity, 20, true, 12u, r + na, 12 - na);
+			na += ALERT_ScanBitsGated(adcBits, adcN, gAlertCfg.polarity, 20, true, IDLE_GATE_BITS, r + na, 12 - na);
+		if (na == 0) {
+			AlertReading_t s[12];
+			int ns  = ALERT_ScanBitsGated(adcBits, adcN, gAlertCfg.polarity, 20, false, IDLE_GATE_KNOWN, s, 12);
+			int ns0 = ns;
+			if (ns < 12)
+				ns += ALERT_ScanBitsGated(adcBits, adcN, gAlertCfg.polarity, 20, true, IDLE_GATE_KNOWN, s + ns, 12 - ns);
+			for (int i = 0; i < ns; i++) {
+				if (!ALERTSTN_Lookup(s[i].id, NULL, 0, NULL))
+					continue;
+				r[na++] = s[i];
+				if (i < ns0)
+					na0 = na;
+			}
+		}
 	}
 	stats.inv += (uint16_t)(na - na0);
 
@@ -1342,7 +1380,7 @@ const char *ALERT_AudName(void)
 // kept and sent, then the decoder's tuning, the diagnostics last
 
 enum {
-	SET_FREQ, SET_SQL, SET_SPEAKER, SET_LAYOUT, SET_VOICE, SET_UNKNOWN, SET_LOG,
+	SET_FREQ, SET_SQL, SET_SQDELAY, SET_SPEAKER, SET_LAYOUT, SET_VOICE, SET_UNKNOWN, SET_LOG,
 	SET_CSV, SET_CONFIRM, SET_GATE, SET_SNR, SET_CENSUS, SET_DEBUG, SET_MODE, SET_N
 };
 
@@ -1350,7 +1388,7 @@ enum {
 // image, so they keep their names whatever the rows now do. In enum order:
 // FREQ and SQL LEVEL were once swapped, so FREQ stepped the squelch.
 static const char *const setNames[SET_N] = {
-	"FREQ MHz", "SQL LEVEL", "SPEAKER", "LAYOUT", "VOICE", "UNKNOWN", "LOG",
+	"FREQ MHz", "SQL LEVEL", "SQ DELAY", "SPEAKER", "LAYOUT", "VOICE", "UNKNOWN", "LOG",
 	"CSV OUT", "CONFIRM", "SQ GATE", "SNR REQ", "CENSUS", "DEBUG", "MDM MODE"
 };
 
@@ -1417,6 +1455,7 @@ void ALERT_SetValue(uint8_t row, char *s)
 		case SET_SPEAKER:  strcpy(s, spkNames[gAlertCfg.speaker % 3u]); break;
 		case SET_LAYOUT:   strcpy(s, layoutNames[gAlertCfg.layout % ALERT_LAYOUT_N]); break;
 		case SET_SNR:      sprintf(s, "%u", gAlertCfg.snr_req); break;
+		case SET_SQDELAY:  sprintf(s, "%u", gAlertCfg.sq_delay); break;
 		case SET_MODE:     strcpy(s, "ADC"); break;    // the only demodulator left
 		case SET_CENSUS:
 			if (ALERT_CensusPending())           strcpy(s, "PENDING");
@@ -1528,6 +1567,15 @@ bool ALERT_SetStep(uint8_t row, int dir)
 			if (v < (int)ALERT_SNR_MIN || v > (int)ALERT_SNR_MAX)
 				return false;
 			gAlertCfg.snr_req = (uint8_t)v;
+			break;
+		}
+		case SET_SQDELAY: {
+			const int v = (int)gAlertCfg.sq_delay + dir;
+			if (v < 0 || v > (int)ALERT_SQD_MAX)
+				return false;
+			gAlertCfg.sq_delay = (uint8_t)v;
+			if (running)
+				ApplySqDelay();
 			break;
 		}
 		case SET_CENSUS:
@@ -1652,6 +1700,16 @@ const char *ALERT_SetTo(uint8_t row, const char *v)
 			if (x == gAlertCfg.snr_req)
 				return NULL;
 			gAlertCfg.snr_req = (uint8_t)x;
+			Changed(row);
+			break;
+		case SET_SQDELAY:
+			if (!Fixed(v, 0, &x))
+				return "ARGS";
+			if (x > (int32_t)ALERT_SQD_MAX)
+				return "RANGE";
+			gAlertCfg.sq_delay = (uint8_t)x;
+			if (running)
+				ApplySqDelay();
 			Changed(row);
 			break;
 		case SET_FREQ: {

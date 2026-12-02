@@ -81,6 +81,7 @@ typedef struct {
 	bool    confirm;        // CONFIRM: require the same reading twice in one burst
 	bool    gate;           // SQ GATE: a burst must peak well over the floor to count
 	uint8_t snr_req;        // SNR REQ: dB over the noise floor a burst needs to decode
+	uint8_t sq_delay;       // SQ DELAY: the chip's squelch-open delay, REG_4E<13:11>, 0-7
 	bool    debug;          // DEBUG: D heartbeat and raw A lines
 	uint8_t polarity;       // ALERT_POL_*: framing tried by the decoder (ANY normally)
 	uint8_t adc_pin;        // census choice, ALERTADC_PIN_*
@@ -93,6 +94,8 @@ extern AlertCfg_t gAlertCfg;             // [spec] defined in alert.c
 #define ALERT_SNR_MIN      6u
 #define ALERT_SNR_MAX      20u
 #define ALERT_SNR_DEFAULT  12u
+#define ALERT_SQD_MAX      7u
+#define ALERT_SQD_DEFAULT  5u      // what BK4819_SetupSquelch writes, and every build before this one
 
 // ---------------------------------------------------------------------------
 // alert.c exports

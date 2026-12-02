@@ -239,6 +239,7 @@ with VOICE and end with FREQ MHz, SQL LEVEL).
 |---|---|---|
 | FREQ MHz | 12.5 kHz steps, four decimals (`151.5125`) | as today |
 | SQL LEVEL | as today | as today |
+| SQ DELAY | 0-7: the chip's squelch-open delay (REG_4E<13:11>), in ALERT_CFG[3]<4:2> XOR 5 | **5**, the delay every earlier build used |
 | SPEAKER | OFF / SQL / ON | **SQL** — speaker path on only while the squelch is open |
 | LAYOUT | BIG / TWO / CLASSIC / LIST (§3), in ALERT_CFG[3] | **BIG** |
 | VOICE | OFF/ON (on the screen only in builds with voice prompts) | OFF |
