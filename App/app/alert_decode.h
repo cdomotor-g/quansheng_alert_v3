@@ -8,7 +8,7 @@
  *
  * Supported wire formats:
  *   ABF  ALERT Binary Format         check bits 10 / 10 / 11 / 11, no CRC
- *   EIF  Enhanced IFLOWS Format      check bits 11, 6-bit FCS x^6+x^4+x^3+1
+ *   EIF  Enhanced IFLOWS Format      check bits 11, 6-bit FCS x^6+x^4+x^3+1 (ALERT_EifFcs)
  *   A2C  ALERT2 concentration record 4 packed bytes (no framing) - for
  *        payloads already delivered as bytes, e.g. an ALERT2 IND 0x74 element
  */
@@ -52,6 +52,12 @@ static inline uint8_t ALERT_GetBit(const uint8_t *buf, uint32_t n)
 // CRC-6, generator x^6 + x^4 + x^3 + 1, no init, no reflection, no final xor,
 // fed MSB first. Identical to packets.js crc6().
 uint8_t ALERT_Crc6(uint32_t bits, uint8_t nbits);
+
+// The Enhanced IFLOWS FCS: ALERT_Crc6 over the frame's first 26 data bits in
+// the order they are sent - A0..A5, the marker bits 1 1, A6..A12, D0..D10 -
+// which is the top 26 bits of the payload. Settled against real ERT-A2 frames
+// (an address-then-data CRC, used before, failed all of them).
+uint8_t ALERT_EifFcs(uint16_t id, uint16_t value);
 
 // Decode a 32-bit payload (bit 0 = first transmitted data bit of word 1, i.e.
 // the MegaNet "bits32" string read left to right with index 0 = MSB of `payload`).

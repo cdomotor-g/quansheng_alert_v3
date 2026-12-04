@@ -250,6 +250,10 @@ with VOICE and end with FREQ MHz, SQL LEVEL).
 | SQ GATE | OFF/ON | ON (keep the name) |
 | SNR REQ | 6..20 dB | 12 |
 | CENSUS | shows result; UP re-runs | — |
+| TX ID | 0000-8191, four places, typed or stepped; RAM only | 4321 |
+| TX VALUE | 0000-2047, as TX ID | 1234 |
+| TX FORMAT | ABF / EIF; RAM only; also the console TX command's default | ABF |
+| SEND | MENU sends one test burst of TX ID = TX VALUE in TX FORMAT; shows READY, SENT or why not | READY |
 | DEBUG | OFF/ON | OFF (D heartbeat and raw A lines) |
 | MDM MODE | ADC (read-only; keep the name; console only) | ADC |
 

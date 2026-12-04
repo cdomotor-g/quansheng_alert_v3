@@ -229,7 +229,7 @@ static const char *Refusal(uint8_t row, int dir)
 {
 	const char *n = ALERT_SetName(row);
 
-	if (Same(n, "MDM MODE"))
+	if (Same(n, "MDM MODE") || Same(n, "SEND"))
 		return "READONLY";
 	if (Same(n, "FREQ MHz") || Same(n, "SQL LEVEL") || (Same(n, "CENSUS") && dir > 0))
 		return "NOTINAPP";
@@ -531,7 +531,7 @@ static void CmdTx(char *p)
 	AlertTxReq_t q;
 	const char  *why;
 
-	q.fmt     = ALERT_FMT_ABF;
+	q.fmt     = ALERT_TxFormat();          // TX FORMAT, ABF until changed
 	q.copies  = 1;
 	q.lead_ms = 300;
 	q.power   = ALERT_TX_PWR_VFO;

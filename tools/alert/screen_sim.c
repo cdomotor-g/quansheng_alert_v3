@@ -225,6 +225,25 @@ bool ALERT_SetStep(uint8_t row, int dir)
 	return true;
 }
 
+bool ALERT_SetIsAction(uint8_t row)
+{
+	return row < nrow && !strcmp(rowName[row], "SEND");
+}
+
+uint8_t ALERT_SetDigits(uint8_t row)
+{
+	return row < nrow && (!strcmp(rowName[row], "TX ID") || !strcmp(rowName[row], "TX VALUE")) ? 4u : 0u;
+}
+
+// SEND: as if the burst went out
+const char *ALERT_SendTest(void)
+{
+	const int r = Row("SEND");
+	if (r >= 0)
+		strcpy(rowVal[r], "SENT");
+	return NULL;
+}
+
 const char *ALERT_SetTo(uint8_t row, const char *value)
 {
 	if (row >= nrow)

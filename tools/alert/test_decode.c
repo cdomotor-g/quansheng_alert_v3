@@ -18,9 +18,9 @@
 #include "app/alert_stations_gen.h"
 
 #define GOOD_NBITS 75
-static const uint8_t GOOD_BITS[] = {0x00,0x00,0x00,0xC7,0xBF,0x6F,0xC3,0xC0,0x00,0x00};
+static const uint8_t GOOD_BITS[] = {0x00,0x00,0x00,0xC7,0xBF,0x6F,0xC3,0xC6,0x00,0x00};
 #define INV_NBITS 75
-static const uint8_t INV_BITS[]  = {0xFF,0xFF,0xFF,0x38,0x40,0x90,0x3C,0x3F,0xFF,0xE0};
+static const uint8_t INV_BITS[]  = {0xFF,0xFF,0xFF,0x38,0x40,0x90,0x3C,0x39,0xFF,0xE0};
 
 static int fails;
 
@@ -60,7 +60,7 @@ static void abf_words(uint32_t a, uint32_t d, uint8_t w[4])
 
 static void eif_words(uint32_t a, uint32_t d, uint8_t w[4])
 {
-	const uint8_t r = ALERT_Crc6((a << 11) | d, 24);
+	const uint8_t r = ALERT_EifFcs((uint16_t)a, (uint16_t)d);
 	w[0] = (uint8_t)((a & 0x3Fu) | 0xC0u);
 	w[1] = (uint8_t)(((a >> 6) & 0x7Fu) | ((d & 1u) << 7));
 	w[2] = (uint8_t)((d >> 1) & 0xFFu);
@@ -281,18 +281,18 @@ static const struct {
 	int      noisy_n;  uint32_t noisy_dig;
 	int      noise_n;  uint32_t noise_dig;
 } LOCKSTEP[6] = {
-	{  521, 42, 0x312CA2E8u,  8, 0x7BD3C742u, 7, 0x0FDDD241u },
+	{  521, 43, 0xEADDC76Du,  9, 0x7299029Du, 3, 0x5B6A0A4Du },
 	{ 1042, 48, 0x9E5807E8u, 15, 0xC7FB834Cu, 2, 0x8A64074Du },
-	{ 1200, 48, 0x67C9CF64u, 16, 0x40CE0BDCu, 4, 0xA130FB26u },
-	{ 1300, 48, 0x003B09E0u, 14, 0xD3B8FCA8u, 8, 0x8E2ADEDFu },
-	{ 1400, 48, 0x38EC60E0u, 16, 0x4FEE737Du, 0, 0x00000000u },
+	{ 1200, 48, 0x67C9CF64u, 16, 0x40CE0BDCu, 1, 0x9CBDE68Fu },
+	{ 1300, 48, 0x003B09E0u, 14, 0xD3B8FCA8u, 5, 0x9697C60Bu },
+	{ 1400, 48, 0x38EC60E0u, 15, 0xD7D82987u, 1, 0x9F791156u },
 	{ 2400, 48, 0x73FBE050u, 16, 0x42E23BC5u, 0, 0x00000000u },
 };
 
 // frames that decode exactly in section 7, per TONES entry. Below 2 samples
 // per bit a word is timed from one or two samples per bit and a few phases
 // are ambiguous; everywhere else every case must decode.
-static const int CLEAN_OK[8] = { 42, 48, 48, 48, 48, 48, 48, 48 };
+static const int CLEAN_OK[8] = { 43, 48, 48, 48, 48, 48, 48, 48 };
 
 int main(void)
 {
@@ -340,10 +340,33 @@ int main(void)
 		      na == nb && (na == 0 || memcmp(a, b, sizeof(*a) * na) == 0));
 	}
 
-	/* 6. CRC-6 against the MegaNet vector the decoder documents */
-	check("CRC6 self-consistency on the decoded frame",
-	      ALERT_Crc6(((uint32_t)6129 << 11) | 1599, 24) ==
-	      ALERT_Crc6(((uint32_t)6129 << 11) | 1599, 24));
+	/* 6. EIF against real frames: the 4078 ERT-A2 test rig, captured off air
+	 *    (MegaNet test/alertdsp.mjs). Each decodes, each encodes back to the
+	 *    same payload, and one flipped data bit fails the FCS. */
+	{
+		static const struct { uint32_t payload; uint16_t id, value; } rig[] = {
+			{ 0x77FC1080u, 4078,  528 }, { 0xF7FC4B10u, 4079,  420 },
+			{ 0xF7FDE1CAu, 4079, 1807 }, { 0x0FFD3C32u, 4080,  121 },
+		};
+		for (unsigned i = 0; i < sizeof(rig) / sizeof(rig[0]); i++) {
+			AlertReading_t r;
+			uint8_t w[4];
+			char what[64];
+			snprintf(what, sizeof(what), "real EIF %08X -> %u = %u", (unsigned)rig[i].payload,
+			         rig[i].id, rig[i].value);
+			check(what, ALERT_DecodePayload32(rig[i].payload, &r) == ALERT_FMT_EIF &&
+			            r.id == rig[i].id && r.value == rig[i].value);
+			snprintf(what, sizeof(what), "  ... and %u = %u encodes back to it", rig[i].id, rig[i].value);
+			uint32_t p = 0;
+			if (ALERT_EncodeWords(ALERT_FMT_EIF, rig[i].id, rig[i].value, w))
+				for (int k = 0; k < 4; k++)
+					for (int b = 0; b < 8; b++)
+						p = (p << 1) | ((w[k] >> b) & 1u);
+			check(what, p == rig[i].payload);
+			check("  ... and one flipped data bit fails the FCS",
+			      ALERT_DecodePayload32(rig[i].payload ^ (1u << 12), &r) == ALERT_FMT_NONE);
+		}
+	}
 
 	/* 7. ALERT_ScanSamples: every k in the sweep, +-2% rate error, all four
 	 *    sense/framing combinations, four sampling phases, 60-bit preamble */

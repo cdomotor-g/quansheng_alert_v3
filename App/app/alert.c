@@ -269,7 +269,7 @@ static bool     txOpen;
 static uint32_t bootSeq;         // DEC seq when not logging: records since boot
 static uint8_t  csvLines;        // CSV lines since the last HDR block
 static uint32_t staMs;           // nowMs of the last STA line
-static uint16_t setDirty;        // settings rows changed, EVT SET owed (1 << row)
+static uint32_t setDirty;        // settings rows changed, EVT SET owed (1 << row)
 static bool     logErr;          // an append failed this entry: said once
 static bool     bootSaid;        // EVT BOOT: once per power-up
 
@@ -1381,16 +1381,44 @@ const char *ALERT_AudName(void)
 
 enum {
 	SET_FREQ, SET_SQL, SET_SQDELAY, SET_SPEAKER, SET_LAYOUT, SET_VOICE, SET_UNKNOWN, SET_LOG,
-	SET_CSV, SET_CONFIRM, SET_GATE, SET_SNR, SET_CENSUS, SET_DEBUG, SET_MODE, SET_N
+	SET_CSV, SET_CONFIRM, SET_GATE, SET_SNR, SET_CENSUS, SET_TXID, SET_TXVAL, SET_TXFMT, SET_SEND,
+	SET_DEBUG, SET_MODE, SET_N
 };
+_Static_assert(SET_N <= 32, "setDirty holds one bit a row");
 
 // "MDM MODE" and "SQ GATE" are grepped for by CI as proof the app is in the
 // image, so they keep their names whatever the rows now do. In enum order:
 // FREQ and SQL LEVEL were once swapped, so FREQ stepped the squelch.
 static const char *const setNames[SET_N] = {
 	"FREQ MHz", "SQL LEVEL", "SQ DELAY", "SPEAKER", "LAYOUT", "VOICE", "UNKNOWN", "LOG",
-	"CSV OUT", "CONFIRM", "SQ GATE", "SNR REQ", "CENSUS", "DEBUG", "MDM MODE"
+	"CSV OUT", "CONFIRM", "SQ GATE", "SNR REQ", "CENSUS", "TX ID", "TX VALUE", "TX FORMAT", "SEND",
+	"DEBUG", "MDM MODE"
 };
+
+// The test burst SEND puts on air, and the TX console command's format when it
+// names none. Kept in RAM, not in the five bytes of saved settings, which are
+// full: back to these after the radio is switched off.
+#define TXSET_ID_DEFAULT    4321u
+#define TXSET_VALUE_DEFAULT 1234u
+static uint16_t txSetId    = TXSET_ID_DEFAULT;
+static uint16_t txSetValue = TXSET_VALUE_DEFAULT;
+static uint8_t  txSetFmt   = ALERT_FMT_ABF;
+static char     sendWas[9] = "READY";    // SEND's value: READY, then SENT or why not
+
+uint8_t ALERT_TxFormat(void)
+{
+	return txSetFmt;
+}
+
+bool ALERT_SetIsAction(uint8_t row)
+{
+	return row == SET_SEND;
+}
+
+uint8_t ALERT_SetDigits(uint8_t row)
+{
+	return (row == SET_TXID || row == SET_TXVAL) ? 4u : 0u;
+}
 
 uint8_t ALERT_SetCount(void)
 {
@@ -1457,6 +1485,10 @@ void ALERT_SetValue(uint8_t row, char *s)
 		case SET_SNR:      sprintf(s, "%u", gAlertCfg.snr_req); break;
 		case SET_SQDELAY:  sprintf(s, "%u", gAlertCfg.sq_delay); break;
 		case SET_MODE:     strcpy(s, "ADC"); break;    // the only demodulator left
+		case SET_TXID:     sprintf(s, "%04u", txSetId); break;
+		case SET_TXVAL:    sprintf(s, "%04u", txSetValue); break;
+		case SET_TXFMT:    strcpy(s, txSetFmt == ALERT_FMT_EIF ? "EIF" : "ABF"); break;
+		case SET_SEND:     strcpy(s, sendWas); break;
 		case SET_CENSUS:
 			if (ALERT_CensusPending())           strcpy(s, "PENDING");
 			else if (adcState == ADCST_UNTESTED) strcpy(s, "NOT RUN");
@@ -1493,7 +1525,7 @@ static void Changed(uint8_t row)
 {
 	redraw = true;
 	if (running)
-		setDirty |= (uint16_t)(1u << row);
+		setDirty |= 1ul << row;
 	else
 		SetEvt(row);
 }
@@ -1595,7 +1627,24 @@ bool ALERT_SetStep(uint8_t row, int dir)
 				return false;
 			SetSquelch(gEeprom.SQUELCH_LEVEL * 10 + gEeprom.SQUELCH_TENTHS + dir);
 			break;
-		default: return false;                   // SET_MODE is read-only
+		case SET_TXID: {
+			const int v = (int)txSetId + dir;
+			if (v < 0 || v > 8191)
+				return false;
+			txSetId = (uint16_t)v;
+			break;
+		}
+		case SET_TXVAL: {
+			const int v = (int)txSetValue + dir;
+			if (v < 0 || v > 2047)
+				return false;
+			txSetValue = (uint16_t)v;
+			break;
+		}
+		case SET_TXFMT:
+			txSetFmt = txSetFmt == ALERT_FMT_EIF ? ALERT_FMT_ABF : ALERT_FMT_EIF;
+			break;
+		default: return false;                   // SET_MODE is read-only; SEND is ALERT_SendTest
 	}
 	Changed(row);
 	return true;
@@ -1739,12 +1788,53 @@ const char *ALERT_SetTo(uint8_t row, const char *v)
 			Changed(row);
 			break;
 		case SET_MODE:
+		case SET_SEND:                           // the console has TX for that
 			return "READONLY";
+		case SET_TXID:
+		case SET_TXVAL:
+			if (!Fixed(v, 0, &x))
+				return "ARGS";
+			if (x > (row == SET_TXID ? 8191 : 2047))
+				return "RANGE";
+			*(row == SET_TXID ? &txSetId : &txSetValue) = (uint16_t)x;
+			Changed(row);
+			return NULL;                         // RAM only: nothing to save
+		case SET_TXFMT:
+			if (ValIs("ABF", v))
+				txSetFmt = ALERT_FMT_ABF;
+			else if (ValIs("EIF", v))
+				txSetFmt = ALERT_FMT_EIF;
+			else
+				return "ARGS";
+			Changed(row);
+			return NULL;
 		default:
 			return "ARGS";                       // CENSUS: only "+" re-runs it
 	}
 	ALERT_SettingsChanged();
 	return NULL;
+}
+
+// SEND in the settings view: one burst of TX ID = TX VALUE in TX FORMAT, as
+// `TX <id> <value> <fmt>` sends it from the console (one copy, a 300 ms
+// preamble, the VFO's power, on FREQ_MHZ). NULL when it went out, else why
+// not, as the console's ERR words. SEND's value then says which.
+const char *ALERT_SendTest(void)
+{
+	AlertTxReq_t q;
+	const char  *why;
+
+	q.id      = txSetId;
+	q.value   = txSetValue;
+	q.fmt     = txSetFmt;
+	q.copies  = 1;
+	q.lead_ms = 300;
+	q.power   = ALERT_TX_PWR_VFO;
+	q.txf     = 0;
+	why = ALERT_Transmit(&q);
+	snprintf(sendWas, sizeof(sendWas), "%s", why ? why : "SENT");
+	Changed(SET_SEND);
+	return why;
 }
 
 // ---------------------------------------------------------------------------
@@ -2082,7 +2172,7 @@ void APP_RunAlert(void)
 					BatteryRefresh();
 				if (setDirty) {
 					for (uint8_t row = 0; row < SET_N; row++)
-						if (setDirty & (1u << row))
+						if (setDirty & (1ul << row))
 							SetEvt(row);
 					setDirty = 0;
 				}

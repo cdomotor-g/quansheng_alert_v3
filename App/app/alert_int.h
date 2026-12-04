@@ -153,6 +153,10 @@ bool        ALERT_SetOnScreen(uint8_t row);
 // the console's ERR reason: ARGS (no such value for this row), RANGE,
 // READONLY or NOTINAPP (as ALERT_SetStep refuses outside the app).
 const char *ALERT_SetTo(uint8_t row, const char *value);
+// A row MENU acts on at once rather than opening for a change (SEND).
+bool        ALERT_SetIsAction(uint8_t row);
+// A whole number typed into a fixed count of places (TX ID, TX VALUE: 4), else 0.
+uint8_t     ALERT_SetDigits(uint8_t row);
 
 // True when [addr, addr + len) of the SPI flash reads all 0xFF, every byte
 // (alert_log.c). The log and the station table read a region through with
@@ -210,6 +214,11 @@ const char *ALERT_FreqParse(const char *mhz, uint32_t *f);
 // frequency sent on, or the VFO is not FM), BATT (battery too low or too high
 // to transmit). req->power picks the transmit power.
 const char *ALERT_Transmit(AlertTxReq_t *req);
+// The settings view's test burst (rows TX ID, TX VALUE, TX FORMAT, SEND):
+// ALERT_SendTest sends it, NULL or the ERR word; ALERT_TxFormat is TX FORMAT,
+// also what the TX console command sends when it names no format.
+const char *ALERT_SendTest(void);
+uint8_t     ALERT_TxFormat(void);
 
 // ---------------------------------------------------------------------------
 // alert_ui.c

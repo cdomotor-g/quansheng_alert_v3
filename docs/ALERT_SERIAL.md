@@ -213,6 +213,15 @@ the Python port is `decode_payload32()` in `tools/alert/alertmon.py`). Bit
 31 − (8k + i) is bit i of the frame's k-th 8-bit word, where bits go LSB first
 on air. Re-decoding it gives `fmt`, `id` and `value` back.
 
+**The EIF check (FCS).** An Enhanced IFLOWS frame's last six bits are a CRC
+(x⁶ + x⁴ + x³ + 1, fed MSB first, no initial value) over the first 26 data bits
+in the order they are sent: A0–A5, the two marker bits (1 1), A6–A12, D0–D10.
+That is the top 26 bits of the payload, so `crc6(payload >> 6, 26) == payload & 63`.
+It was settled against four frames captured off air from a real ERT-A2. Builds
+before December 2026 computed it over the address and then the value instead,
+so they **neither decoded a real EIF frame nor sent one a real receiver would
+accept**: such a radio only ever agreed with another radio on the same build.
+
 Examples:
 
 ```
@@ -221,7 +230,7 @@ DEC,1042,1790843919,220510,12,2443,KINGSHOLME MO,BATT,142,14.2,V,ABF,STD,1,0,-47
 DEC,1043,1790843919,220510,12,2442,KINGSHOLME MO,RAIN,23,23,tips,ABF,STD,1,1,-47,-121,-109,62,530,52667703,01010010011001100111011100000011
 DEC,1044,1790843962,263880,12,4109,ROTHWELL,RAIN,1290,1290,tips,ABF,STD,1,0,-88,-121,-109,21,455,B202AB17,10110010000000101010101100010111
 DEC,1045,1790843967,268870,12,4110,ROTHWELL,LVL,12,12,,ABF,STD,1,0,-104,-121,-109,5,390,72029B03,01110010000000101001101100000011
-DEC,7,,95230,,3001,,,57,57,,EIF,NEG,0,0,-61,-119,-107,46,380,9F753812,10011111011101010011100000010010
+DEC,7,,95230,,3001,,,57,57,,EIF,NEG,0,0,-61,-119,-107,46,380,9F753814,10011111011101010011100000010100
 ```
 
 What the examples show:
@@ -447,6 +456,10 @@ shapes of `HELP`, `INFO`, `TIME`, `GET`, `STN INFO` and `SPI` are †. The
 | `SQ_GATE` | `OFF` `ON` | ON | A burst must peak 15 dB over the floor to count |
 | `SNR_REQ` | `6`-`20` (whole dB) | 12 | dB over the noise floor assumed necessary to decode; used for `sens` |
 | `CENSUS` | the chosen audio pin, e.g. `PA4B`; `NOT RUN`, `PENDING` | | `SET CENSUS +` (or UP on the row) re-runs it; no other value sets it (`ERR,ARGS`) |
+| `TX_ID` | `0000`-`8191` | 4321 | The address `SEND` puts on air. Four places: on the radio, the number keys fill them in turn. Kept until the radio is switched off, not saved. |
+| `TX_VALUE` | `0000`-`2047` | 1234 | The value `SEND` puts on air. As `TX_ID`. |
+| `TX_FORMAT` | `ABF` `EIF` | ABF | ALERT Binary or Enhanced IFLOWS: what `SEND` sends, and what `TX` sends when it names no format. Not saved. ALERT2 is not here: it is a 4800 bit/s data signal this radio's tone transmitter cannot make. |
+| `SEND` | `READY`, then `SENT` or why not (`BUSY`, `WAIT`, `LOCKED`, `BATT`) | READY | On the radio: MENU on this row sends one burst of `TX_ID` = `TX_VALUE` in `TX_FORMAT`, exactly as `TX <id> <value> <fmt>` would. The console reads it but cannot set it (`ERR,READONLY`): use `TX`. |
 | `DEBUG` | `OFF` `ON` | OFF | Adds the `D` heartbeat and raw `A` lines |
 | `MDM_MODE` | `ADC` | ADC | Read-only. The settings screen leaves it out. |
 
@@ -620,7 +633,7 @@ transmit rules (`ERR,LOCKED` below); it cannot know whether you may send.
 |---|---|---|---|
 | `id` | 0-8191 | | ALERT address |
 | `value` | 0-2047 | | The 11-bit value |
-| `ABF` / `EIF` | | `ABF` | Frame format. Every station in the captures sends ABF. |
+| `ABF` / `EIF` | | `TX_FORMAT` (`ABF` until changed) | Frame format. Every station in the captures sends ABF. |
 | `N=` | 1-4 | 1 | Copies of the frame in the burst, back to back |
 | `LEAD=` | 100-1000 | 300 | Preamble in ms: the idle tone before the first frame, which lets squelches open and decoders lock on |
 | `PWR=` | `LOW1` `LOW2` `LOW3` `LOW4` `LOW5` `MID` `HIGH` | the VFO's | Transmit power for this burst only. The VFO's own power setting is left as it was. |

@@ -941,12 +941,15 @@ static bool Numeric(const char *v)
 	return true;
 }
 
-// Digits with exactly one point: a value the number keys can type.
+// Digits with exactly one point, or a whole number in fixed places (TX ID,
+// TX VALUE): a value the number keys can type.
 static bool Typable(uint8_t row)
 {
 	char    v[12];
 	uint8_t dots = 0;
 
+	if (ALERT_SetDigits(row))
+		return true;
 	ALERT_SetValue(row, v);
 	for (const char *c = v; *c; c++) {
 		if (*c == '.')
@@ -1026,6 +1029,16 @@ static void SettingsKey(KEY_Code_t key, bool held)
 			case KEY_MENU:
 				if (held)
 					break;
+				if (ALERT_SetIsAction(setIndex)) {
+					// SEND: the burst goes now; its own note says so (TX id=value)
+					const char *why = ALERT_SendTest();
+					if (why) {
+						char n[17];
+						snprintf(n, sizeof(n), "NOT SENT: %s", why);
+						ALERTUI_Note(n);
+					}
+					break;
+				}
 				ALERT_SetValue(setIndex, editWas);
 				editing = true;
 				typedN  = 0;

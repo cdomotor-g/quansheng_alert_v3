@@ -49,7 +49,7 @@ LCD_FG = (0x28, 0x28, 0x28)
 ROW_VALUES = {
     'FREQ MHz': '151.5000', 'SQL LEVEL': '3.0', 'SPEAKER': 'SQL', 'LAYOUT': 'BIG',
     'VOICE': 'OFF', 'UNKNOWN': 'SHOW', 'LOG': 'ON', 'CSV OUT': 'ON', 'CONFIRM': 'OFF',
-    'SQ GATE': 'ON', 'SNR REQ': '12', 'CENSUS': 'PA4B', 'DEBUG': 'OFF', 'MDM MODE': 'ADC',
+    'SQ GATE': 'ON', 'SNR REQ': '12', 'CENSUS': 'PA4B', 'TX ID': '4321', 'TX VALUE': '1234', 'TX FORMAT': 'ABF', 'SEND': 'READY', 'DEBUG': 'OFF', 'MDM MODE': 'ADC',
 }
 
 
@@ -185,6 +185,10 @@ SCENARIOS = {
     # last digit goes in), one out of range, and the squelch
     'settings-typing': main_view('two', 'key MENU\n' + ''.join('key %s\n' % d for d in '1515') +
                                  'draw settings-typing\n'),
+    # the test burst: TX ID being typed (four places), and SEND selected
+    'settings-txid': main_view('two', 'key MENU\n' + 'key DOWN\n' * 12 +
+                               ''.join('key %s\n' % d for d in '480') + 'draw settings-txid\n'),
+    'settings-send': main_view('two', 'key MENU\n' + 'key DOWN\n' * 15 + 'draw settings-send\n'),
     'settings-typed': main_view('two', 'key MENU\n' + ''.join('key %s\n' % d for d in '1625125') +
                                 'draw settings-typed\n'),
     'settings-range': main_view('two', 'key MENU\n' + ''.join('key %s\n' % d for d in '2000000') +

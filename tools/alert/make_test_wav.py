@@ -27,7 +27,7 @@ BAUD = 300.0
 
 
 def eif_words(a, d):
-    r = m.crc6(((a << 11) | d), 24)
+    r = m.eif_fcs(a, d)
     w0 = (a & 0x3F) | 0xC0
     w1 = ((a >> 6) & 0x7F) | ((d & 1) << 7)
     w2 = (d >> 1) & 0xFF

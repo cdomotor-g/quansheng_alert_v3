@@ -48,7 +48,7 @@ def encode_words(fmt, a, d):
         return [(a & 0x3F) | 0x40, ((a >> 6) & 0x3F) | 0x40,
                 ((a >> 12) & 1) | ((d & 0x1F) << 1) | 0xC0, ((d >> 5) & 0x3F) | 0xC0]
     if fmt == EIF:
-        r = m.crc6((a << 11) | d, 24)
+        r = m.eif_fcs(a, d)
         w3 = (d >> 9) & 0x03
         for j in range(6):
             w3 |= ((r >> (5 - j)) & 1) << (2 + j)
@@ -192,6 +192,8 @@ const char *ALERT_Transmit(AlertTxReq_t *q)
 	q->rx   = rx;
 	return NULL;
 }
+
+static uint8_t ALERT_TxFormat(void) { return ALERT_FMT_ABF; }   /* TX FORMAT as it starts */
 
 %(HexVal)s
 %(Num)s

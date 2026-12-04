@@ -64,6 +64,18 @@ def crc6(bits, nbits):
     return reg
 
 
+def eif_fcs(a, d):
+    """The Enhanced IFLOWS check: CRC-6 over the frame's first 26 data bits in
+    the order they go on air - A0..A5, the two marker bits (1 1), A6..A12, D0..D10
+    - fed MSB first (ALERT_EifFcs). Settled against real ERT-A2 frames; the
+    address-then-data CRC this replaced failed every one of them."""
+    v = 0
+    for b in ([(a >> i) & 1 for i in range(6)] + [1, 1] +
+              [(a >> i) & 1 for i in range(6, 13)] + [(d >> i) & 1 for i in range(11)]):
+        v = (v << 1) | b
+    return crc6(v, 26)
+
+
 def decode_payload32(payload):
     """(format, id, value) or None; payload bit 31 = first transmitted data bit."""
     def P(p):
@@ -89,7 +101,7 @@ def decode_payload32(payload):
     if k1 == 3:
         a = lsb_first(0, 6) | (lsb_first(8, 7) << 6)
         d = lsb_first(15, 1) | (lsb_first(16, 8) << 1) | (lsb_first(24, 2) << 9)
-        if crc6((a << 11) | d, 24) == msb_first(26, 6):
+        if eif_fcs(a, d) == msb_first(26, 6):
             return (FMT_EIF, a, d)
     return None
 
@@ -380,7 +392,7 @@ def abf_words(a, d):
 
 
 def eif_words(a, d):
-    r = crc6((a << 11) | d, 24)
+    r = eif_fcs(a, d)
     w3 = (d >> 9) & 0x03
     for j in range(6):
         w3 |= ((r >> (5 - j)) & 1) << (2 + j)
@@ -525,23 +537,23 @@ LOCKSTEP_NSAMP = 100000
 LOCKSTEP_TONES = (521, 1042, 1200, 1300, 1400, 2400)
 LOCKSTEP = {
     # (case, tone2 Hz): (readings, digest)
-    ('clean', 521): (42, 0x312CA2E8),
+    ('clean', 521): (43, 0xEADDC76D),
     ('clean', 1042): (48, 0x9E5807E8),
     ('clean', 1200): (48, 0x67C9CF64),
     ('clean', 1300): (48, 0x003B09E0),
     ('clean', 1400): (48, 0x38EC60E0),
     ('clean', 2400): (48, 0x73FBE050),
-    ('noise', 521): (7, 0x0FDDD241),
+    ('noise', 521): (3, 0x5B6A0A4D),
     ('noise', 1042): (2, 0x8A64074D),
-    ('noise', 1200): (4, 0xA130FB26),
-    ('noise', 1300): (8, 0x8E2ADEDF),
-    ('noise', 1400): (0, 0x00000000),
+    ('noise', 1200): (1, 0x9CBDE68F),
+    ('noise', 1300): (5, 0x9697C60B),
+    ('noise', 1400): (1, 0x9F791156),
     ('noise', 2400): (0, 0x00000000),
-    ('noisy', 521): (8, 0x7BD3C742),
+    ('noisy', 521): (9, 0x7299029D),
     ('noisy', 1042): (15, 0xC7FB834C),
     ('noisy', 1200): (16, 0x40CE0BDC),
     ('noisy', 1300): (14, 0xD3B8FCA8),
-    ('noisy', 1400): (16, 0x4FEE737D),
+    ('noisy', 1400): (15, 0xD7D82987),
     ('noisy', 2400): (16, 0x42E23BC5),
 }
 
@@ -662,7 +674,7 @@ def selftest(robust_n):
             check('gated 1x, frame behind two failed ones, past the look-back',
                   scan_bits_gated(buf, n, pol, 20, inv, 12) == [])
     ref = [(r.id, r.value, r.format, r.polarity, r.bit_pos)
-           for r in scan_bits_gated(bytes([0, 0, 0, 0xC7, 0xBF, 0x6F, 0xC3, 0xC0, 0, 0]), 75,
+           for r in scan_bits_gated(bytes([0, 0, 0, 0xC7, 0xBF, 0x6F, 0xC3, 0xC6, 0, 0]), 75,
                                     POL_NEGATIVE, 20, 0, 12)]
     check('gated 1x on the test_decode.c vector', ref == [(6129, 1599, FMT_EIF, POL_NEGATIVE, 24)])
 

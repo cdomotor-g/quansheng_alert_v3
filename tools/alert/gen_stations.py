@@ -11,11 +11,11 @@ Sources consumed:
   data/ALL_REPEATERS.csv         repeater -> BoM network -> pass (address) ranges
 
 Usage:
-  python3 tools/gen_stations.py [--meganet-dir DIR] [--filter stations.filter] ...
-  python3 tools/gen_stations.py --list-networks
-  python3 tools/gen_stations.py --check          # CI: fail if the header is stale
-  python3 tools/gen_stations.py --blob out.bin [--filter F | --all]
-  python3 tools/gen_stations.py --check-blob out.bin [--lookup ID ...]
+  python3 tools/alert/gen_stations.py [--meganet-dir DIR] [--filter stations.filter] ...
+  python3 tools/alert/gen_stations.py --list-networks
+  python3 tools/alert/gen_stations.py --check          # CI: fail if the header is stale
+  python3 tools/alert/gen_stations.py --blob out.bin [--filter F | --all]
+  python3 tools/alert/gen_stations.py --check-blob out.bin [--lookup ID ...]
 
 --blob writes the station table the radio keeps in SPI flash (V2_SPEC section 8,
 uploaded with the console's STN commands) instead of the header: full names (up
@@ -32,6 +32,7 @@ import hashlib
 import csv
 import io
 import json
+import math
 import os
 import re
 import struct
@@ -279,10 +280,10 @@ class Record(object):
     """One ALERT address with everything needed to filter and group it."""
 
     __slots__ = ("aid", "kind", "name", "full_name", "group", "pri", "order",
-                 "networks", "catchments")
+                 "networks", "catchments", "lat", "lon")
 
     def __init__(self, aid, kind, name, full_name, group, pri, order,
-                 networks, catchments):
+                 networks, catchments, lat=None, lon=None):
         self.aid = aid
         self.kind = kind
         self.name = name
@@ -292,6 +293,8 @@ class Record(object):
         self.order = order
         self.networks = networks
         self.catchments = catchments
+        self.lat = lat          # degrees, stations.json only; None for the address file
+        self.lon = lon
 
 
 ALERT_IDS_KIND = [("rainfall", KIND_RAIN), ("water_level", KIND_LEVEL),
@@ -327,6 +330,10 @@ def parse_repeaters(text):
     for net in nets:
         nets[net] = sorted(set(nets[net]))
     return nets
+
+
+def _coord(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
 def networks_for_id(aid, repeater_nets):
@@ -377,7 +384,8 @@ def parse_stations_json(doc, repeater_nets, name_limit=NAME_MAX):
                 continue
             nets = set(st_nets) | networks_for_id(aid, repeater_nets)
             records.append(Record(aid, kinds[aid] or KIND_OTHER, name, raw, group,
-                                  0, order, nets, cats))
+                                  0, order, nets, cats, _coord(st.get("lat")),
+                                  _coord(st.get("lon"))))
         order += 1
     return records
 
@@ -496,16 +504,41 @@ def _same_site(a, b):
     return a.startswith(b) or b.startswith(a)
 
 
-def dedupe(records):
-    """ALERT addresses are unique only per region. Keep the first claimant.
+def centre_of(records):
+    """The middle of the stations a table is for: the median latitude and longitude of
+    those with coordinates, or None. A median, so a handful of far-off stations a pass
+    range happens to cover cannot drag it away from where most of them are."""
+    pts = [(r.lat, r.lon) for r in records if r.lat is not None and r.lon is not None]
+    if not pts:
+        return None
+    lats = sorted(p[0] for p in pts)
+    lons = sorted(p[1] for p in pts)
+    return (lats[len(lats) // 2], lons[len(lons) // 2])
 
-    Order is (source priority, source order, address) so the result is deterministic.
+
+def _dist2(rec, centre):
+    """Squared distance in degrees, longitude scaled by the latitude: only ever compared."""
+    if centre is None or rec.lat is None or rec.lon is None:
+        return float("inf")
+    k = math.cos(math.radians(centre[0]))
+    return (rec.lat - centre[0]) ** 2 + ((rec.lon - centre[1]) * k) ** 2
+
+
+def dedupe(records, centre=None):
+    """ALERT addresses are unique only per region. Keep the nearest claimant.
+
+    Run it on the records a table is FOR (after the filter), with `centre` their middle
+    (centre_of): when two stations share an address, the one nearer the middle wins.
+    It used to run on all of MegaNet before the filter, keeping whichever came first in
+    stations.json, so a Brisbane radio called Karalee's water level (4801) "ALICE GAP"
+    battery - an NT repeater that shares the address. Order is (source priority,
+    distance from the centre, source order, address) so the result is deterministic.
     Returns (kept records, collisions) where collisions is a list of
     (aid, winner name, [loser names]) covering only genuine conflicts - a loser whose
     name is a prefix variant of the winner is the same site described by both sources
     and is counted in `benign` instead.
     """
-    ordered = sorted(records, key=lambda r: (r.pri, r.order, r.aid))
+    ordered = sorted(records, key=lambda r: (r.pri, _dist2(r, centre), r.order, r.aid))
     winner = {}
     losers = {}
     benign = 0
@@ -631,7 +664,7 @@ def render_header(sites, src, filter_path):
 
     out = []
     w = out.append
-    w("// GENERATED FILE - do not edit. Regenerate with: python3 tools/gen_stations.py")
+    w("// GENERATED FILE - do not edit. Regenerate with: python3 tools/alert/gen_stations.py")
     w("// Source: %s  filter: %s" % (REPO, filter_path))
     w("// Sites: %d   Addresses covered: %d   Table bytes: %d   Data: %s"
       % (len(sites), addresses, total, fingerprint))
@@ -834,14 +867,14 @@ def print_table(title, rows, limit=None):
 # --------------------------------------------------------------------------------------
 
 def main(argv=None):
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--meganet-dir", default=os.environ.get("MEGANET_DIR"),
                     help="local MegaNet checkout (default: $MEGANET_DIR, else fetch)")
     ap.add_argument("--meganet-ref", default="main", help="git ref to fetch (default main)")
-    ap.add_argument("--filter", default=os.path.join(here, "stations.filter"))
-    ap.add_argument("--out", default=os.path.join(here, "app", "alert_stations_gen.h"))
+    ap.add_argument("--filter", default=os.path.join(here, "filters", "stations.filter"))
+    ap.add_argument("--out", default=os.path.join(here, "App", "app", "alert_stations_gen.h"))
     ap.add_argument("--max-bytes", type=int, default=8000)
     ap.add_argument("--list-networks", action="store_true",
                     help="print per-network / per-catchment costs and exit")
@@ -883,9 +916,8 @@ def main(argv=None):
     repeater_nets = parse_repeaters(src.repeaters)
     records = (parse_stations_json(src.stations, repeater_nets, name_limit)
                + parse_address_file(src.addresses, repeater_nets, name_limit))
-    universe, collisions, benign = dedupe(records)
-
     if args.list_networks:
+        universe, _, _ = dedupe(records, centre_of(records))
         print("MegaNet %s @ %s (%s)" % (REPO, src.short_sha, src.date))
         sites, addrs, byts = cost_of(universe)
         print("Universe: %d sites, %d addresses, %d bytes (everything)"
@@ -904,9 +936,13 @@ def main(argv=None):
     if filt.empty:
         raise SystemExit("%s contains no include directives - nothing to generate"
                          % args.filter)
-    selected = [r for r in universe if filt.keep(r)]
-    if not selected:
+    # Filter first, then settle shared addresses among what is left, nearest the
+    # middle of it winning: a station outside the region cannot take an address from
+    # one inside it.
+    chosen = [r for r in records if filt.keep(r)]
+    if not chosen:
         raise SystemExit("filter %s selected no addresses" % args.filter)
+    selected, collisions, benign = dedupe(chosen, centre_of(chosen))
 
     sites = build_sites(selected)
     bases = [s.base for s in sites]
@@ -946,8 +982,8 @@ def main(argv=None):
 
     if collisions:
         print("WARNING: %d ALERT addresses are claimed by more than one site (ALERT "
-              "addresses are only unique per region). Kept the first by source priority "
-              "(stations.json before the address file):" % len(collisions))
+              "addresses are only unique per region). Kept the one nearest the middle of "
+              "the stations selected (stations.json before the address file):" % len(collisions))
         for aid, win, others in collisions[:30]:
             print("  %5d  kept %-13s  dropped %s" % (aid, win, ", ".join(others[:3])))
         if len(collisions) > 30:

@@ -67,7 +67,7 @@ TONE2 = {'A1': 1200, 'A3': 1800, 'B2': 1042, 'A2': 1200, 'A4': 1500, 'A5': 1200,
 # signal model
 
 def eif_words(a, d):
-    r = sj.am.crc6((a << 11) | d, 24)
+    r = sj.am.eif_fcs(a, d)
     w3 = (d >> 9) & 0x03
     for j in range(6):
         w3 |= ((r >> (5 - j)) & 1) << (2 + j)

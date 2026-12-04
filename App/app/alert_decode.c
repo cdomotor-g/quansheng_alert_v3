@@ -8,6 +8,11 @@
  *   EIF   A0..A5 [1][1]   A6..A12 D0       D1..D8              D9 D10 R5..R0
  *
  * Address and data bits are LSB first; the EIF FCS is MSB first.
+ *
+ * The EIF FCS covers the frame's first 26 data bits as they go on air - the
+ * marker bits included - not the address and data rearranged: see
+ * ALERT_EifFcs. The rearranged form was used here until Dec 2026 and failed
+ * every real ERT-A2 frame (MegaNet test/alertdsp.mjs holds four of them).
  */
 #include "app/alert_decode.h"
 
@@ -24,6 +29,17 @@ uint8_t ALERT_Crc6(uint32_t bits, uint8_t nbits)
 			reg ^= CRC6_POLY;
 	}
 	return reg;
+}
+
+// The EIF FCS for an address and value (see alert_decode.h).
+uint8_t ALERT_EifFcs(uint16_t id, uint16_t value)
+{
+	uint32_t v = 0;
+	for (uint8_t i = 0; i < 6u; i++)  v = (v << 1) | ((id >> i) & 1u);      // A0..A5
+	v = (v << 2) | 3u;                                                    // the marker bits, 1 1
+	for (uint8_t i = 6; i < 13u; i++) v = (v << 1) | ((id >> i) & 1u);    // A6..A12
+	for (uint8_t i = 0; i < 11u; i++) v = (v << 1) | ((value >> i) & 1u); // D0..D10
+	return ALERT_Crc6(v, 26);
 }
 
 // payload bit at transmission position p (0 = first sent)
@@ -78,8 +94,7 @@ uint8_t ALERT_DecodePayload32(uint32_t payload, AlertReading_t *out)
 		                 | (lsb_first(payload, 16, 8) << 1)
 		                 | (lsb_first(payload, 24, 2) << 9);
 		const uint8_t r  = (uint8_t)msb_first(payload, 26, 6);
-		const uint32_t crc_in = ((uint32_t)a << 11) | d;   // address then data, MSB first
-		if (ALERT_Crc6(crc_in, 24) == r) {
+		if (ALERT_EifFcs(a, d) == r) {
 			out->id     = a;
 			out->value  = d;
 			out->format = ALERT_FMT_EIF;
@@ -107,7 +122,7 @@ bool ALERT_EncodeWords(uint8_t format, uint16_t id, uint16_t value, uint8_t w[4]
 	}
 	if (format == ALERT_FMT_EIF) {
 		// A0..A5 [1][1]   A6..A12 D0   D1..D8   D9 D10 R5..R0 (FCS MSB first)
-		const uint8_t r = ALERT_Crc6(((uint32_t)id << 11) | value, 24);
+		const uint8_t r = ALERT_EifFcs(id, value);
 		w[0] = (uint8_t)((id & 0x3Fu) | 0xC0u);
 		w[1] = (uint8_t)(((id >> 6) & 0x7Fu) | ((value & 1u) << 7));
 		w[2] = (uint8_t)((value >> 1) & 0xFFu);

@@ -46,9 +46,21 @@ def crc6(bits, nbits):
     return reg
 
 
+def eif_fcs(a, d):
+    """The Enhanced IFLOWS check: CRC-6 over the frame's first 26 data bits in
+    the order they go on air - A0..A5, the two marker bits (1 1), A6..A12, D0..D10
+    - fed MSB first (ALERT_EifFcs). Settled against real ERT-A2 frames; the
+    address-then-data CRC this replaced failed every one of them."""
+    v = 0
+    for b in ([(a >> i) & 1 for i in range(6)] + [1, 1] +
+              [(a >> i) & 1 for i in range(6, 13)] + [(d >> i) & 1 for i in range(11)]):
+        v = (v << 1) | b
+    return crc6(v, 26)
+
+
 def eif_words(a, d):
     """EIF: A0..A5[1][1] | A6..A12 D0 | D1..D8 | D9 D10 R5..R0"""
-    r = crc6(((a << 11) | d), 24)
+    r = eif_fcs(a, d)
     w0 = (a & 0x3F) | 0xC0
     w1 = ((a >> 6) & 0x7F) | ((d & 1) << 7)
     w2 = (d >> 1) & 0xFF
@@ -189,7 +201,7 @@ def decode_payload32(payload):
         a = lsb_first(0, 6) | (lsb_first(8, 7) << 6)
         d = lsb_first(15, 1) | (lsb_first(16, 8) << 1) | (lsb_first(24, 2) << 9)
         r = msb_first(26, 6)
-        if crc6(((a << 11) | d), 24) == r:
+        if eif_fcs(a, d) == r:
             return ('EIF', a, d)
     return None
 

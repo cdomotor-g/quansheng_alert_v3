@@ -18,7 +18,7 @@ import alertmon as m
 
 
 def build_eif(a, d):
-    r = m.crc6(((a << 11) | d), 24)
+    r = m.eif_fcs(a, d)
     w0 = (a & 0x3F) | 0xC0                       # k1 = 11 marks EIF
     w1 = ((a >> 6) & 0x7F) | ((d & 1) << 7)
     w2 = (d >> 1) & 0xFF
