@@ -27,10 +27,16 @@
 > and is often model `UV-K5(99)`. The two are **not** interchangeable — flashing
 > the wrong one is the documented way to brick a radio.
 >
-> Flash a V3 with the [quansheng_alert_ALL installer](https://cdomotor-g.github.io/quansheng_alert_ALL/flash/?radio=v3),
-> which carries a current build of this firmware, or with
-> [UV Studio](https://armel.github.io/uvstudio/) and a `.bin` you built. The
-> older quansheng_alert web installer targets V1 hardware only.
+> **To flash or update a radio, use one page:** the
+> [setup site's installer](https://cdomotor-g.github.io/quansheng_alert_ALL/docs/flash/?radio=v3).
+> It carries the current build of this firmware, backs up the radio first and
+> checks which radio it is talking to. The same site has the installer for the
+> older V1 radios. [Flood-Net](https://floodwarning.net)'s Serial Monitor links
+> to it too, and tells you when a connected radio is not on the newest build.
+>
+> UV Studio (below, in the upstream documentation) is only for flashing a `.bin`
+> you built yourself: the releases in its own catalogue are upstream F4HWN,
+> which has **no ALERT receiver**.
 
 # Stats
 
@@ -424,6 +430,11 @@ remains an explicit Git operation.
 - Each build runs inside Docker, so your host environment remains clean.
 
 ## Flashing the Firmware with UV Studio
+
+> [!IMPORTANT]
+> **For the ALERT receiver, use the [setup site's installer](https://cdomotor-g.github.io/quansheng_alert_ALL/docs/flash/?radio=v3) instead.**
+> The official releases in UV Studio's catalogue are upstream F4HWN Fusion, without the ALERT receiver.
+> Use UV Studio here only to flash a `.bin` you built from this repository, or for calibration dumps.
 
 You can flash the UV-K5 V3 and UV-K1 directly from your web browser using the Web Serial-based [UV Studio](https://armel.github.io/uvstudio/).
 
