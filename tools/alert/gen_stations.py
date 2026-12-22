@@ -646,7 +646,8 @@ def table_fingerprint(sites, offsets, pool_order):
     build is rewritten whenever it changes, so it has to identify the station
     data itself - otherwise every unrelated commit in MegaNet would produce a
     "new" firmware carrying an identical table. Which MegaNet commit the data
-    came from is recorded in docs/firmware/manifest.json instead.
+    came from is recorded in filters/stations.provenance.json instead
+    (--provenance-out).
     """
     h = hashlib.sha256()
     for site in sites:
@@ -670,7 +671,7 @@ def render_header(sites, src, filter_path):
       % (len(sites), addresses, total, fingerprint))
     w("//")
     w("// The MegaNet commit this was generated from is recorded in")
-    w("// docs/firmware/manifest.json, not here: it changes on every unrelated")
+    w("// filters/stations.provenance.json, not here: it changes on every unrelated")
     w("// push to MegaNet, and anything in this file ends up in the firmware image.")
     w("#pragma once")
     w("#include <stdint.h>")

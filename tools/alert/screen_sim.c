@@ -155,14 +155,14 @@ bool ALERTSTN_Lookup(uint16_t id, char *name, uint8_t name_max, uint8_t *kind)
 	return false;
 }
 
-uint16_t    ALERTSTN_Count(void)  { return 443; }
+uint16_t    ALERTSTN_Count(void)  { return 435; }
 const char *ALERTSTN_Source(void) { return "BUILTIN MegaNet:95f6f8d"; }
 
 // ---------------------------------------------------------------------------
 // settings rows: the names come from alert.c (screens.py passes them in),
 // the values are stand-ins that change the way the real ones do
 
-#define NROW 20
+#define NROW 24
 static char rowName[NROW][12], rowVal[NROW][12];
 static uint8_t nrow;
 
@@ -228,6 +228,11 @@ bool ALERT_SetStep(uint8_t row, int dir)
 bool ALERT_SetIsAction(uint8_t row)
 {
 	return row < nrow && !strcmp(rowName[row], "SEND");
+}
+
+bool ALERT_SetReadOnly(uint8_t row)
+{
+	return row < nrow && (!strcmp(rowName[row], "BUILD") || !strcmp(rowName[row], "MDM MODE"));
 }
 
 uint8_t ALERT_SetDigits(uint8_t row)

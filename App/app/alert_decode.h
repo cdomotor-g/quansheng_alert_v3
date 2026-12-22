@@ -64,7 +64,8 @@ uint8_t ALERT_EifFcs(uint16_t id, uint16_t value);
 // Returns the format found, or ALERT_FMT_NONE. Fills *out on success.
 uint8_t ALERT_DecodePayload32(uint32_t payload, AlertReading_t *out);
 
-// Decode one ALERT2 concentration record (4 bytes: addr lo, DDDAAAAA, data lo, status).
+// Decode one ALERT2 concentration record (4 bytes: addr lo, DDDAAAAA, data lo,
+// time offset). Every record decodes: the fourth byte is kept in payload.
 bool ALERT_DecodeA2C(const uint8_t b[4], AlertReading_t *out);
 
 // Scan a captured bitstream for async ALERT frames.

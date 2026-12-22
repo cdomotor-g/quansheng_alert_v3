@@ -619,6 +619,21 @@ int main(void)
 		      !ALERT_EncodeWords(ALERT_FMT_ABF, 8192, 1, w) && !ALERT_EncodeWords(ALERT_FMT_EIF, 1, 2048, w) &&
 		      !ALERT_EncodeWords(ALERT_FMT_A2C, 1, 1, w));
 
+		/* A2C: the fourth byte is a time offset (MegaNet#209), so a held
+		 * reading with a non-zero offset must still decode. id 6129 = 0x17F1,
+		 * value 1599 = 0x63F: bytes F1, (6<<5)|0x17 = 0xD7, 3F, offset. */
+		{
+			AlertReading_t a2;
+			const uint8_t fresh[4] = { 0xF1, 0xD7, 0x3F, 0x00 };
+			const uint8_t held[4]  = { 0xF1, 0xD7, 0x3F, 0x2D };
+			check("A2C offset 0 decodes id 6129 value 1599",
+			      ALERT_DecodeA2C(fresh, &a2) && a2.id == 6129 && a2.value == 1599 &&
+			      a2.format == ALERT_FMT_A2C);
+			check("A2C held 45 s still decodes, offset kept in payload",
+			      ALERT_DecodeA2C(held, &a2) && a2.id == 6129 && a2.value == 1599 &&
+			      (a2.payload & 0xFFu) == 0x2Du);
+		}
+
 		/* Three bursts captured off air at 151.5 MHz: the BST examples of
 		 * docs/ALERT_SERIAL.md 5.3, raw demodulator sense (2100 Hz = 1). The
 		 * frames ALERT_TxBit builds must appear in them bit for bit,

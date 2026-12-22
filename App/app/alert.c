@@ -1382,7 +1382,7 @@ const char *ALERT_AudName(void)
 enum {
 	SET_FREQ, SET_SQL, SET_SQDELAY, SET_SPEAKER, SET_LAYOUT, SET_VOICE, SET_UNKNOWN, SET_LOG,
 	SET_CSV, SET_CONFIRM, SET_GATE, SET_SNR, SET_CENSUS, SET_TXID, SET_TXVAL, SET_TXFMT, SET_SEND,
-	SET_DEBUG, SET_MODE, SET_N
+	SET_DEBUG, SET_BUILD, SET_MODE, SET_N
 };
 _Static_assert(SET_N <= 32, "setDirty holds one bit a row");
 
@@ -1392,7 +1392,7 @@ _Static_assert(SET_N <= 32, "setDirty holds one bit a row");
 static const char *const setNames[SET_N] = {
 	"FREQ MHz", "SQL LEVEL", "SQ DELAY", "SPEAKER", "LAYOUT", "VOICE", "UNKNOWN", "LOG",
 	"CSV OUT", "CONFIRM", "SQ GATE", "SNR REQ", "CENSUS", "TX ID", "TX VALUE", "TX FORMAT", "SEND",
-	"DEBUG", "MDM MODE"
+	"DEBUG", "BUILD", "MDM MODE"
 };
 
 // The test burst SEND puts on air, and the TX console command's format when it
@@ -1413,6 +1413,11 @@ uint8_t ALERT_TxFormat(void)
 bool ALERT_SetIsAction(uint8_t row)
 {
 	return row == SET_SEND;
+}
+
+bool ALERT_SetReadOnly(uint8_t row)
+{
+	return row == SET_BUILD || row == SET_MODE;
 }
 
 uint8_t ALERT_SetDigits(uint8_t row)
@@ -1485,6 +1490,12 @@ void ALERT_SetValue(uint8_t row, char *s)
 		case SET_SNR:      sprintf(s, "%u", gAlertCfg.snr_req); break;
 		case SET_SQDELAY:  sprintf(s, "%u", gAlertCfg.sq_delay); break;
 		case SET_MODE:     strcpy(s, "ADC"); break;    // the only demodulator left
+		case SET_BUILD:
+			// which build this is: the git hash CMake stamps in, as INFO,fw
+			// says it, cut to the eight characters the screen has room for
+			strncpy(s, BUILD_COMMIT, 8);
+			s[8] = 0;
+			break;
 		case SET_TXID:     sprintf(s, "%04u", txSetId); break;
 		case SET_TXVAL:    sprintf(s, "%04u", txSetValue); break;
 		case SET_TXFMT:    strcpy(s, txSetFmt == ALERT_FMT_EIF ? "EIF" : "ABF"); break;
@@ -1788,6 +1799,7 @@ const char *ALERT_SetTo(uint8_t row, const char *v)
 			Changed(row);
 			break;
 		case SET_MODE:
+		case SET_BUILD:
 		case SET_SEND:                           // the console has TX for that
 			return "READONLY";
 		case SET_TXID:

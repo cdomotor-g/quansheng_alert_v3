@@ -18,14 +18,12 @@
   },
   "status": {
     "phase": "beta",
-    "updated": "2026-11-30",
-    "summary": "Receiver v2 decodes on air (22 of 22 bursts) and ships through quansheng_alert_ALL. New 2026-11-29: a TX console command makes the radio send a test burst (any address and value) the way a field station does, for Flood-Net's send-and-check path test; it matches three off-air captures bit for bit and decodes through a model of the demodulator, but has not been keyed on a real radio yet. New 2026-11-30: TX takes TXF=<MHz> to send on one frequency (a repeater's input) and listen again on FREQ_MHZ (its output) straight after; Flood-Net sends with it. New 2026-12-02: bursts with short lead-ins decode more often (the idle-bit gate is 10 bits, 4 for table stations), and SQ_DELAY sets the squelch-open delay; built and host-tested, not yet on a real radio.",
+    "updated": "2026-12-22",
+    "summary": "Receiver v2 decodes on air (22 of 22 bursts) and ships through quansheng_alert_ALL. New 2026-11-29: a TX console command makes the radio send a test burst (any address and value) the way a field station does, for Flood-Net's send-and-check path test; it matches three off-air captures bit for bit and decodes through a model of the demodulator, but has not been keyed on a real radio yet. New 2026-11-30: TX takes TXF=<MHz> to send on one frequency (a repeater's input) and listen again on FREQ_MHZ (its output) straight after; Flood-Net sends with it. New 2026-12-02: bursts with short lead-ins decode more often (the idle-bit gate is 10 bits, 4 for table stations), and SQ_DELAY sets the squelch-open delay; built and host-tested, not yet on a real radio. New 2026-12-22: the settings screen shows the build (BUILD row, the git hash), A2C keeps records whose fourth byte (a time offset) is not zero, and the built-in table records which Flood-Net commit it came from (filters/stations.provenance.json); host-tested, for the owner to try on a V3 radio.",
     "next": [
       "Key the TX command on a real radio into a dummy load or a test receiver, with and without TXF=, then once on air with Flood-Net's send-and-check test through a repeater (needs a licence for the frequency)",
       "Try the new layouts on the radio and keep or drop each from the owner's feedback (key 2 cycles them)",
-      "Regenerate the built-in station table: Flood-Net now gives 451 sites, not 443",
-      "Record which Flood-Net commit the built-in table was generated from",
-      "Drop A2C's zero status-byte check; Flood-Net reads it as a time offset (cdomotor-g/MegaNet#209)",
+      "Try the 2026-12-22 build on a V3 radio: the BUILD row on the settings screen, and an update from Flood-Net's Serial tab with no button held",
       "Send quansheng_alert_ALL a firmware-updated dispatch after each push to main"
     ]
   },
@@ -78,7 +76,7 @@
     {
       "id": "station-table",
       "name": "Station table",
-      "what": "A built-in table of 443 South-East Queensland sites generated from Flood-Net, plus a fuller table that can be uploaded to SPI flash.",
+      "what": "A built-in table of 435 South-East Queensland sites generated from Flood-Net, plus a fuller table that can be uploaded to SPI flash.",
       "paths": [
         "App/app/alert_stations_gen.h",
         "App/app/alert_stn.c",
@@ -221,9 +219,9 @@
         "data/ALL_REPEATERS.csv"
       ],
       "since": {
-        "date": "2026-09-30"
+        "date": "2026-12-22"
       },
-      "on_change": "python3 tools/alert/gen_stations.py --meganet-dir ../MegaNet --filter filters/stations.filter --out App/app/alert_stations_gen.h (8000-byte limit), then build and push. No Flood-Net commit is recorded: the header points at docs/firmware/manifest.json, which this repository does not have.",
+      "on_change": "python3 tools/alert/gen_stations.py --meganet-dir ../MegaNet --filter filters/stations.filter --out App/app/alert_stations_gen.h --provenance-out filters/stations.provenance.json (8000-byte limit), then build and push. The Flood-Net commit goes in filters/stations.provenance.json, never the header, so an unrelated Flood-Net push does not change the firmware.",
       "drift_issue": false
     },
     {

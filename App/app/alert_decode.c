@@ -161,10 +161,11 @@ uint8_t ALERT_TxBit(const AlertTxPlan_t *p, uint32_t n)
 	return (p->words[n / 10u] >> (b - 1u)) & 1u;   // data, LSB first
 }
 
+// The fourth byte is a time offset (the seconds a repeater held the reading,
+// as Flood-Net reads it - MegaNet#209), not a status, so any value is a good
+// record. Rejecting non-zero ones threw away every reading a repeater had held.
 bool ALERT_DecodeA2C(const uint8_t b[4], AlertReading_t *out)
 {
-	if (b[3] != 0)
-		return false;
 	out->id       = ((uint16_t)(b[1] & 0x1fu) << 8) | b[0];
 	out->value    = ((uint16_t)(b[1] >> 5) << 8) | b[2];
 	out->format   = ALERT_FMT_A2C;

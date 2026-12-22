@@ -3,7 +3,7 @@
 // Sites: 435   Addresses covered: 1027   Table bytes: 7342   Data: 87de6aa
 //
 // The MegaNet commit this was generated from is recorded in
-// docs/firmware/manifest.json, not here: it changes on every unrelated
+// filters/stations.provenance.json, not here: it changes on every unrelated
 // push to MegaNet, and anything in this file ends up in the firmware image.
 #pragma once
 #include <stdint.h>

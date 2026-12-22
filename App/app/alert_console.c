@@ -229,7 +229,7 @@ static const char *Refusal(uint8_t row, int dir)
 {
 	const char *n = ALERT_SetName(row);
 
-	if (Same(n, "MDM MODE") || Same(n, "SEND"))
+	if (Same(n, "MDM MODE") || Same(n, "SEND") || Same(n, "BUILD"))
 		return "READONLY";
 	if (Same(n, "FREQ MHz") || Same(n, "SQL LEVEL") || (Same(n, "CENSUS") && dir > 0))
 		return "NOTINAPP";

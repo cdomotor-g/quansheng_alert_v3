@@ -255,6 +255,7 @@ with VOICE and end with FREQ MHz, SQL LEVEL).
 | TX FORMAT | ABF / EIF; RAM only; also the console TX command's default | ABF |
 | SEND | MENU sends one test burst of TX ID = TX VALUE in TX FORMAT; shows READY, SENT or why not | READY |
 | DEBUG | OFF/ON | OFF (D heartbeat and raw A lines) |
+| BUILD | the git hash (read-only; MENU does nothing) | |
 | MDM MODE | ADC (read-only; keep the name; console only) | ADC |
 
 SPEAKER=SQL: `AUDIO_AudioPathOn()` on squelch open, `Off()` on close, unless

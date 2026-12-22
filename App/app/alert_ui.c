@@ -1039,6 +1039,8 @@ static void SettingsKey(KEY_Code_t key, bool held)
 					}
 					break;
 				}
+				if (ALERT_SetReadOnly(setIndex))
+					break;               // BUILD: there is nothing to change
 				ALERT_SetValue(setIndex, editWas);
 				editing = true;
 				typedN  = 0;

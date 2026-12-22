@@ -387,7 +387,7 @@ terminal: `python -m serial.tools.miniterm COM5 115200`.
 | `ERR,TOOLONG` | The line was over the limit and was discarded |
 | `ERR,NAME` | `SET`/`GET`: no setting by that name |
 | `ERR,RANGE` | A value is outside what the setting or command allows |
-| `ERR,READONLY` | That setting cannot be changed (`MDM_MODE`) |
+| `ERR,READONLY` | That setting cannot be changed (`BUILD`, `MDM_MODE`, `SEND`) |
 | `ERR,NOTINAPP` | That setting acts on the receiver, or the command transmits: only while the ALERT app runs (see 7.4, 7.6) |
 | `ERR,BUSY` | `TX`: the squelch is open, so someone is on the channel; nothing was sent |
 | `ERR,WAIT` | `TX`: less than 2 s since the last one ended; nothing was sent |
@@ -461,6 +461,7 @@ shapes of `HELP`, `INFO`, `TIME`, `GET`, `STN INFO` and `SPI` are †. The
 | `TX_FORMAT` | `ABF` `EIF` | ABF | ALERT Binary or Enhanced IFLOWS: what `SEND` sends, and what `TX` sends when it names no format. Not saved. ALERT2 is not here: it is a 4800 bit/s data signal this radio's tone transmitter cannot make. |
 | `SEND` | `READY`, then `SENT` or why not (`BUSY`, `WAIT`, `LOCKED`, `BATT`) | READY | On the radio: MENU on this row sends one burst of `TX_ID` = `TX_VALUE` in `TX_FORMAT`, exactly as `TX <id> <value> <fmt>` would. The console reads it but cannot set it (`ERR,READONLY`): use `TX`. |
 | `DEBUG` | `OFF` `ON` | OFF | Adds the `D` heartbeat and raw `A` lines |
+| `BUILD` | the build's git hash, e.g. `8f54f17` | | Read-only. Which firmware this is, as `INFO,fw` says it, cut to eight characters, so it can be read off the radio's settings screen without a computer. Firmware from 2026-12-22 on. |
 | `MDM_MODE` | `ADC` | ADC | Read-only. The settings screen leaves it out. |
 
 `GET` and `INFO` list the rows in this order, which is the settings screen's:
@@ -476,7 +477,7 @@ do on the settings screen.
 
 `FREQ_MHZ`, `SQL_LEVEL` and `CENSUS` retune the receiver, so the console can
 change them only while the ALERT app runs. Outside the app they answer
-`ERR,NOTINAPP` (`MDM_MODE` always answers `ERR,READONLY`). Outside the app, a changed
+`ERR,NOTINAPP` (`BUILD` and `MDM_MODE` always answer `ERR,READONLY`). Outside the app, a changed
 `SPEAKER` takes effect at the next app entry.
 
 ### 7.5 Example sessions
@@ -513,6 +514,7 @@ GET,SQ_GATE,ON
 GET,SNR_REQ,12
 GET,CENSUS,PA4B
 GET,DEBUG,OFF
+GET,BUILD,4d06107f
 GET,MDM_MODE,ADC
 OK
 > CSV HDR
@@ -1059,7 +1061,7 @@ change this page if it cannot.
   A value is set in one go or not at all; `FREQ_MHZ` goes to the nearest
   12.5 kHz channel.
   `FREQ_MHZ`, `SQL_LEVEL` and `CENSUS` answer `ERR,NOTINAPP` outside the app
-  (they return false from `ALERT_SetStep` there); `MDM_MODE` `ERR,READONLY`.
+  (they return false from `ALERT_SetStep` there); `BUILD` and `MDM_MODE` `ERR,READONLY`.
 - **`STN BEGIN` crc.** The zlib CRC-32 of all len bytes, not the header's
   crc32 field. Offsets and lengths are decimal.
 - **`STN W` chunk size.** The spec allows 64 bytes, which is past the

@@ -1,0 +1,11 @@
+{
+  "repo": "cdomotor-g/MegaNet",
+  "commit": "2bf9326",
+  "commit_full": "2bf93265f0b7cbd156df9ea11aac0c396ba3c773",
+  "date": "2026-12-22",
+  "filter": "stations.filter",
+  "sites": 435,
+  "addresses": 1027,
+  "bytes": 7342,
+  "fingerprint": "87de6aa"
+}

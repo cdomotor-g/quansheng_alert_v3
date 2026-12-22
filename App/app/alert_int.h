@@ -155,6 +155,8 @@ bool        ALERT_SetOnScreen(uint8_t row);
 const char *ALERT_SetTo(uint8_t row, const char *value);
 // A row MENU acts on at once rather than opening for a change (SEND).
 bool        ALERT_SetIsAction(uint8_t row);
+// A row that only shows something (BUILD, MDM MODE): MENU does not open it.
+bool        ALERT_SetReadOnly(uint8_t row);
 // A whole number typed into a fixed count of places (TX ID, TX VALUE: 4), else 0.
 uint8_t     ALERT_SetDigits(uint8_t row);
 
